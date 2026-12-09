@@ -7,6 +7,7 @@
 #   tools/kind-demo.sh up               build, create the cluster, deploy everything
 #   tools/kind-demo.sh open             forward Grafana to http://localhost:3000
 #   tools/kind-demo.sh add-vulnerable   deploy a Log4Shell test app, to watch it appear
+#   tools/kind-demo.sh protect          put a NetworkPolicy around it, to watch its findings rank lower
 #   tools/kind-demo.sh down             delete the cluster
 #
 # Needs docker, kind, kubectl, tk (Grafana Tanka), python3 and openssl.
@@ -104,6 +105,12 @@ add_vulnerable() {
   echo "Deployed payments-api. It shows up on the Assets page within 15 seconds; then click Scan now."
 }
 
+protect() {
+  need kubectl
+  k apply -f "$root/examples/kind-demo/payments-network-policy.yaml"
+  echo "Limited traffic to and from payments-api. Click Scan now: its findings that are exploited over the network are marked as mitigated."
+}
+
 down() {
   need kind
   kind delete cluster --name "$CLUSTER"
@@ -113,9 +120,10 @@ case "${1:-}" in
   up) up ;;
   open) open_grafana ;;
   add-vulnerable) add_vulnerable ;;
+  protect) protect ;;
   down) down ;;
   *)
-    sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
     exit 1
     ;;
 esac
