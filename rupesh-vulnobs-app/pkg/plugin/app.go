@@ -57,9 +57,11 @@ type appSettings struct {
 	StorageURL string `json:"storageUrl"`
 
 	// "Scan now". All optional: the defaults fit the Tanka deployment.
+	// The service account token is the kubernetesToken secret.
 	ScanCronJob         string `json:"scanCronJob"`         // default "vulnobs-scan"
-	KubernetesNamespace string `json:"kubernetesNamespace"` // default: the service account's
+	KubernetesNamespace string `json:"kubernetesNamespace"` // the scan CronJob's namespace
 	KubernetesAPIServer string `json:"kubernetesApiServer"` // default: the in-cluster address
+	KubernetesCACert    string `json:"kubernetesCaCert"`    // PEM; the cluster's CA certificate
 
 	// Namespaces left out of the workloads list. Default: the ones the scan
 	// CronJob skips, read from the CronJob when the app may read it; set this
@@ -67,8 +69,8 @@ type appSettings struct {
 	ExcludeNamespaces []string `json:"excludeNamespaces"`
 
 	// ClusterMode says how the app learns about the cluster. "" or
-	// "in-cluster" (the default): through the Kubernetes API, with the pod's
-	// service account. "remote": without any Kubernetes access.
+	// "in-cluster" (the default): through the Kubernetes API, with a service
+	// account token from the settings. "remote": without any Kubernetes access.
 	ClusterMode string `json:"clusterMode"`
 	// Remote mode: UID of the Prometheus data source holding
 	// kube-state-metrics series, and an optional label matcher list added to
@@ -106,7 +108,7 @@ func NewApp(_ context.Context, settings backend.AppInstanceSettings) (instancemg
 		app.metricsSelector = strings.TrimSpace(cfg.MetricsSelector)
 		app.scannerToken = strings.TrimSpace(settings.DecryptedSecureJSONData["scannerToken"])
 		app.scans = sharedScanQueue(app.scannerToken)
-	} else if cluster, err := newClusterScanner(cfg, defaultServiceAccountDir); err == nil {
+	} else if cluster, err := newClusterScanner(cfg, settings.DecryptedSecureJSONData["kubernetesToken"]); err == nil {
 		app.cluster = cluster
 	} else if !errors.Is(err, errNoServiceAccount) {
 		backend.Logger.Warn("Scan now is unavailable", "error", err)

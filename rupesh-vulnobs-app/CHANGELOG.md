@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.6.1
+
+### Fixes
+
+- **Scan now and the workloads view take their Kubernetes credentials from the app's
+  settings.** Grafana plugins may not read files or environment variables, so the app no
+  longer reads a token mounted into the Grafana pod. It takes the service account token
+  from the new `kubernetesToken` secure setting, and the cluster's CA certificate and the
+  namespace from `kubernetesCaCert` and `kubernetesNamespace`. The Tanka environment
+  provisions all three from a `kubernetes.io/service-account-token` Secret. That token
+  doesn't expire; delete the Secret to revoke it.
+- Update `cross-spawn`, `websocket-driver` and `ws` (build and test tools) to fixed releases.
+- Update `github.com/klauspost/compress` to 1.20.2 and OpenTelemetry to 1.47.0, and build
+  with Go 1.26.11.
+
 ## 0.6.0
 
 ### Features

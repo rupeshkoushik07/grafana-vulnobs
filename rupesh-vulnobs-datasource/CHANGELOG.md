@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.1
+
+### Fixes
+
+- Update `github.com/klauspost/compress` to 1.20.2 and OpenTelemetry to 1.47.0, and build
+  with Go 1.26.11.
+
 ## 0.6.0
 
 ### Features

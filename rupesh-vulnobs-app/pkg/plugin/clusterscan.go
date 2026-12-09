@@ -9,11 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -26,13 +23,15 @@ import (
 // The scan itself stays in the CronJob's pod template; the app only asks
 // Kubernetes to run it early.
 //
-// It needs a Kubernetes service account, which the app doesn't have by
-// default. The Tanka environment mounts one (scanNow: true) that may read the
-// scan CronJob, list jobs and create jobs in the app's own namespace.
+// It needs a Kubernetes service account token, which the app doesn't have by
+// default. Grafana plugins may not read files or the environment, so the token,
+// the cluster's CA certificate and the namespace come from the app's settings.
+// The Tanka environment (scanNow: true) provisions them from a service account
+// token Secret for an account that may read the scan CronJob, list jobs and
+// create jobs in the app's own namespace.
 
 const (
-	defaultServiceAccountDir = "/var/run/secrets/kubernetes.io/serviceaccount"
-	defaultScanCronJob       = "vulnobs-scan"
+	defaultScanCronJob = "vulnobs-scan"
 	// In-cluster DNS name of the API server; its certificate always carries it.
 	defaultKubeAPIServer = "https://kubernetes.default.svc"
 
@@ -45,47 +44,35 @@ type clusterScanner struct {
 	apiServer string
 	namespace string
 	cronJob   string
-	tokenPath string
+	token     string
 	http      *http.Client
 }
 
 // errNoServiceAccount means the app can't reach Kubernetes at all, which is
 // the normal state outside a cluster or with scanNow off.
-var errNoServiceAccount = errors.New("Grafana has no Kubernetes service account, so it can't start the cluster scan. " +
+var errNoServiceAccount = errors.New("Grafana has no Kubernetes service account token, so it can't start the cluster scan. " +
 	"Deploy with scanNow enabled (see deploy/tanka), or wait for the scheduled scan")
 
-// newClusterScanner builds a scanner from the service account files mounted
-// into the Grafana pod and the app's settings.
-func newClusterScanner(cfg appSettings, saDir string) (*clusterScanner, error) {
-	tokenPath := filepath.Join(saDir, "token")
-	if _, err := os.Stat(tokenPath); err != nil {
+// newClusterScanner builds a scanner from the app's settings and its
+// kubernetesToken secret.
+func newClusterScanner(cfg appSettings, token string) (*clusterScanner, error) {
+	token = strings.TrimSpace(token)
+	if token == "" {
 		return nil, errNoServiceAccount
 	}
-	ca, err := os.ReadFile(filepath.Join(saDir, "ca.crt")) // #nosec G304 -- fixed service account directory.
-	if err != nil {
-		return nil, fmt.Errorf("read the cluster CA: %w", err)
-	}
 	pool := x509.NewCertPool()
-	if !pool.AppendCertsFromPEM(ca) {
-		return nil, errors.New("the service account's ca.crt holds no certificates")
+	if !pool.AppendCertsFromPEM([]byte(cfg.KubernetesCACert)) {
+		return nil, errors.New("the kubernetesCaCert setting holds no PEM certificates")
 	}
 
 	namespace := strings.TrimSpace(cfg.KubernetesNamespace)
 	if namespace == "" {
-		raw, err := os.ReadFile(filepath.Join(saDir, "namespace")) // #nosec G304 -- fixed service account directory.
-		if err != nil {
-			return nil, fmt.Errorf("read the service account namespace: %w", err)
-		}
-		namespace = strings.TrimSpace(string(raw))
+		return nil, errors.New("the kubernetesNamespace setting is empty: set it to the namespace of the scan CronJob")
 	}
 
 	apiServer := strings.TrimRight(strings.TrimSpace(cfg.KubernetesAPIServer), "/")
 	if apiServer == "" {
 		apiServer = defaultKubeAPIServer
-		// Grafana doesn't pass these on to plugins everywhere, hence the DNS default.
-		if host, port := os.Getenv("KUBERNETES_SERVICE_HOST"), os.Getenv("KUBERNETES_SERVICE_PORT"); host != "" && port != "" {
-			apiServer = "https://" + net.JoinHostPort(host, port)
-		}
 	}
 	if u, err := url.Parse(apiServer); err != nil || u.Scheme != "https" || u.Host == "" {
 		return nil, fmt.Errorf("the Kubernetes API server address %q must be an https URL", apiServer)
@@ -100,7 +87,7 @@ func newClusterScanner(cfg appSettings, saDir string) (*clusterScanner, error) {
 		apiServer: apiServer,
 		namespace: namespace,
 		cronJob:   cronJob,
-		tokenPath: tokenPath,
+		token:     token,
 		http: &http.Client{
 			Timeout:   15 * time.Second,
 			Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}},
@@ -120,11 +107,6 @@ type kubeError struct {
 func (e kubeError) Error() string { return fmt.Sprintf("Kubernetes API: %d %s", e.status, e.message) }
 
 func (c *clusterScanner) do(ctx context.Context, method, path string, body, out any) error {
-	// Read on every call: the kubelet rotates projected tokens.
-	token, err := os.ReadFile(c.tokenPath)
-	if err != nil {
-		return fmt.Errorf("read the service account token: %w", err)
-	}
 	var reader io.Reader
 	if body != nil {
 		buf, err := json.Marshal(body)
@@ -137,7 +119,7 @@ func (c *clusterScanner) do(ctx context.Context, method, path string, body, out 
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
+	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("Accept", "application/json")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")

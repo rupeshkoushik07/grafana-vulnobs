@@ -220,8 +220,8 @@ tk apply environments/default --tla-code scanNow=true
 ```
 
 This is off by default because of what it takes. Grafana otherwise has no Kubernetes
-credentials at all. With `scanNow=true` its pod gets a short-lived token for the
-`vulnobs-grafana` service account, which may, in the `vulnobs` namespace only:
+credentials at all. With `scanNow=true` the app gets a token for the `vulnobs-grafana`
+service account, which may, in the `vulnobs` namespace only:
 
 - read the `vulnobs-scan` CronJob,
 - list jobs, and
@@ -234,12 +234,20 @@ someone who takes over Grafana can reach those; with it off, they get nothing fr
 Kubernetes. Turn it on where that trade is acceptable, and not while Grafana is reachable
 by people you wouldn't hand that to (see the note on anonymous access below).
 
-Without `scanNow` the button is simply not shown. If the service account is mounted but
-the Role is missing, the page says so instead of failing silently.
+Without `scanNow` the button is simply not shown. If the app has a token but the Role is
+missing, the page says so instead of failing silently.
 
-The app's settings (`jsonData`) take three optional overrides for other layouts:
-`scanCronJob` (default `vulnobs-scan`), `kubernetesNamespace` (default: the service
-account's) and `kubernetesApiServer` (default: the in-cluster address).
+Grafana plugins may not read files or environment variables, so the app can't use a token
+mounted into the pod. The token comes from the `vulnobs-grafana-token` Secret, of type
+`kubernetes.io/service-account-token`, which Kubernetes fills in with a token, the cluster's
+CA certificate and the namespace. Grafana's provisioning reads them from environment
+variables when it starts and saves them in the app's settings: `kubernetesToken` (a secure
+setting), `kubernetesCaCert` and `kubernetesNamespace`. This token doesn't expire. To revoke
+it, delete the Secret, apply again so Kubernetes makes a new one, and restart Grafana.
+
+To set the app up the same way without Tanka, provision those three settings yourself. Two
+more are optional: `scanCronJob` (default `vulnobs-scan`) and `kubernetesApiServer` (default:
+the in-cluster address, `https://kubernetes.default.svc`).
 
 ### See your workloads before they are scanned
 
