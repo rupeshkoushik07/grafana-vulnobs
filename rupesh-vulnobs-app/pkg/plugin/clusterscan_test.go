@@ -8,8 +8,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -97,21 +95,16 @@ func job(name, ownerUID, started string, annotations map[string]string, conditio
 	}
 }
 
-// newTestScanner points a scanner at a fake API server, through the same
-// service account files a pod gets.
+// newTestScanner points a scanner at a fake API server, with the settings
+// provisioning gives the app.
 func newTestScanner(t *testing.T, kube *fakeKube) *clusterScanner {
 	t.Helper()
 	srv := httptest.NewTLSServer(kube)
 	t.Cleanup(srv.Close)
 
-	dir := t.TempDir()
 	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
-	for name, content := range map[string][]byte{"token": []byte("sa-token\n"), "ca.crt": ca, "namespace": []byte("vulnobs")} {
-		if err := os.WriteFile(filepath.Join(dir, name), content, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	c, err := newClusterScanner(appSettings{KubernetesAPIServer: srv.URL}, dir)
+	cfg := appSettings{KubernetesAPIServer: srv.URL, KubernetesCACert: string(ca), KubernetesNamespace: "vulnobs"}
+	c, err := newClusterScanner(cfg, "sa-token\n")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +112,7 @@ func newTestScanner(t *testing.T, kube *fakeKube) *clusterScanner {
 }
 
 func TestNoServiceAccount(t *testing.T) {
-	if _, err := newClusterScanner(appSettings{}, t.TempDir()); !errors.Is(err, errNoServiceAccount) {
+	if _, err := newClusterScanner(appSettings{}, ""); !errors.Is(err, errNoServiceAccount) {
 		t.Errorf("want errNoServiceAccount, got %v", err)
 	}
 }

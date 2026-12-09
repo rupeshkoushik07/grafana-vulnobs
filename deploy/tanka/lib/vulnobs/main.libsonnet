@@ -113,11 +113,11 @@
             metadata: { labels: { app: 'grafana' } },
             spec: {
               // Grafana doesn't talk to the Kubernetes API, unless "Scan now"
-              // or the workloads view is on: then it gets a short-lived token
-              // for an account that can only do what those need (see
-              // kubeAccess, scanNow and showWorkloads below).
+              // or the workloads view is on: then the app gets a token for an
+              // account that can only do what those need (see kubeAccess,
+              // scanNow and showWorkloads below). The pod itself never mounts
+              // one.
               automountServiceAccountToken: false,
-              [if kubeAccess then 'serviceAccountName']: 'vulnobs-grafana',
               // Let the grafana user (uid/gid 472 in the image) write the volume.
               securityContext: podSecurity { fsGroup: 472 },
               containers: [{
@@ -133,6 +133,21 @@
                     valueFrom: { secretKeyRef: { name: 'vulnobs-storage', key: 'storage-token' } },
                   },
                 ] + (
+                  // Grafana plugins may not read files, so the app can't use a
+                  // mounted token. The image's provisioning passes these on to
+                  // the app's settings when Grafana starts.
+                  if kubeAccess then [
+                    {
+                      name: 'VULNOBS_KUBERNETES_TOKEN',
+                      valueFrom: { secretKeyRef: { name: 'vulnobs-grafana-token', key: 'token' } },
+                    },
+                    {
+                      name: 'VULNOBS_KUBERNETES_CA_CERT',
+                      valueFrom: { secretKeyRef: { name: 'vulnobs-grafana-token', key: 'ca.crt' } },
+                    },
+                    { name: 'VULNOBS_KUBERNETES_NAMESPACE', value: ns },
+                  ] else []
+                ) + (
                   // Remote mode with Grafana still in the cluster: the image's
                   // provisioning passes these on to the app's settings.
                   if scanAgent then [
@@ -141,9 +156,7 @@
                     scannerEnv[0],
                   ] else []
                 ),
-                volumeMounts: [{ name: 'data', mountPath: '/var/lib/grafana' }] + (
-                  if kubeAccess then [{ name: 'kube-api', mountPath: serviceAccountDir, readOnly: true }] else []
-                ),
+                volumeMounts: [{ name: 'data', mountPath: '/var/lib/grafana' }],
                 readinessProbe: { httpGet: { path: '/api/health', port: 3000 }, initialDelaySeconds: 10 },
                 // Grafana also writes outside its data volume (logs, plugin
                 // and temp files), so its root filesystem stays writable.
@@ -153,18 +166,7 @@
                   limits: { memory: '1Gi' },
                 },
               }],
-              volumes: [{ name: 'data', persistentVolumeClaim: { claimName: 'grafana-data' } }] + (
-                if kubeAccess then [{
-                  name: 'kube-api',
-                  projected: {
-                    sources: [
-                      { serviceAccountToken: { path: 'token', expirationSeconds: 3600 } },
-                      { configMap: { name: 'kube-root-ca.crt', items: [{ key: 'ca.crt', path: 'ca.crt' }] } },
-                      { downwardAPI: { items: [{ path: 'namespace', fieldRef: { fieldPath: 'metadata.namespace' } }] } },
-                    ],
-                  },
-                }] else []
-              ),
+              volumes: [{ name: 'data', persistentVolumeClaim: { claimName: 'grafana-data' } }],
             },
           },
         },
@@ -199,6 +201,20 @@
         kind: 'ServiceAccount',
         metadata: { name: 'vulnobs-grafana', namespace: ns },
         automountServiceAccountToken: false,
+      },
+      // Its token. Kubernetes fills in token, ca.crt and namespace. Unlike a
+      // projected token it doesn't expire, because the app reads it once, from
+      // its settings; delete the Secret to revoke it, and Kubernetes makes a
+      // new one when Tanka applies it again (then restart Grafana).
+      tokenSecret: {
+        apiVersion: 'v1',
+        kind: 'Secret',
+        type: 'kubernetes.io/service-account-token',
+        metadata: {
+          name: 'vulnobs-grafana-token',
+          namespace: ns,
+          annotations: { 'kubernetes.io/service-account.name': 'vulnobs-grafana' },
+        },
       },
     },
 

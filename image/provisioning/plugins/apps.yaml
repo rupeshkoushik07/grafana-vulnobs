@@ -13,6 +13,12 @@ apps:
       # API (see deploy/tanka/README.md).
       clusterMode: '$VULNOBS_CLUSTER_MODE'
       prometheusDatasourceUid: '$VULNOBS_PROMETHEUS_DATASOURCE_UID'
+      # Scan now and the workloads view, with Grafana in the cluster: the
+      # app's service account token Secret (see deploy/tanka). Plugins may not
+      # read files, so these reach the app through its settings.
+      kubernetesNamespace: '$VULNOBS_KUBERNETES_NAMESPACE'
+      kubernetesCaCert: '$VULNOBS_KUBERNETES_CA_CERT'
     secureJsonData:
       storageToken: '$VULNOBS_STORAGE_TOKEN'
       scannerToken: '$VULNOBS_SCANNER_TOKEN'
+      kubernetesToken: '$VULNOBS_KUBERNETES_TOKEN'
