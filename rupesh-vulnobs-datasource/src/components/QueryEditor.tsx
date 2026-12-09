@@ -31,6 +31,11 @@ const QUERY_TYPES: Array<SelectableValue<QueryType>> = [
 // Alert rules need a single number per row, so every option but "all" returns one.
 const METRICS: Array<SelectableValue<string>> = [
   { label: 'Actively exploited (CISA KEV)', value: 'kev' },
+  {
+    label: 'Actively exploited, not mitigated',
+    value: 'kev_unmitigated',
+    description: 'Leaves out findings a control around the asset mitigated at the last scan',
+  },
   { label: 'Critical', value: 'critical' },
   { label: 'High', value: 'high' },
   { label: 'Moderate', value: 'moderate' },

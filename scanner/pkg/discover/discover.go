@@ -1,7 +1,7 @@
-// Package discover finds the container images running in a Kubernetes cluster.
-// It talks to the API server's REST interface directly, so the scan job needs
-// neither kubectl nor client libraries, only a service account allowed to list
-// pods.
+// Package discover finds the container images running in a Kubernetes cluster,
+// and the NetworkPolicies their pods run behind. It talks to the API server's
+// REST interface directly, so the scan job needs neither kubectl nor client
+// libraries, only a service account allowed to list pods and network policies.
 package discover
 
 import (
@@ -24,7 +24,8 @@ import (
 // scan job prunes assets with this source that are no longer running.
 const Source = "cluster"
 
-// Image is one image reference and the namespaces where pods run it.
+// Image is one image reference, the namespaces where pods run it and the
+// controls that cover every one of those pods.
 type Image struct {
 	// Ref is the reference from the pod spec, e.g. "python:3.12". It names the
 	// asset in Vulnobs.
@@ -36,6 +37,7 @@ type Image struct {
 	// equals Ref.
 	ScanRef    string
 	Namespaces []string
+	Controls   []Control
 
 	asset string // set by Images when Ref alone is ambiguous
 }
@@ -50,7 +52,7 @@ func (i Image) Asset() string {
 	return i.Ref
 }
 
-// Client lists pods through the Kubernetes API.
+// Client lists pods and network policies through the Kubernetes API.
 type Client struct {
 	APIServer string
 	Token     string
@@ -92,9 +94,11 @@ type podList struct {
 	} `json:"metadata"`
 	Items []struct {
 		Metadata struct {
-			Namespace string `json:"namespace"`
+			Namespace string            `json:"namespace"`
+			Labels    map[string]string `json:"labels"`
 		} `json:"metadata"`
 		Spec struct {
+			HostNetwork    bool        `json:"hostNetwork"`
 			Containers     []container `json:"containers"`
 			InitContainers []container `json:"initContainers"`
 		} `json:"spec"`
@@ -137,8 +141,9 @@ func pinnedRef(imageID string) string {
 
 // Images returns every image used by pods that haven't finished, outside the
 // excluded namespaces, sorted by asset name. Each is pinned to the digest its
-// containers run where the kubelet reports one.
-func (c *Client) Images(ctx context.Context, excludeNamespaces []string) ([]Image, error) {
+// containers run where the kubelet reports one. policies, from
+// NetworkPolicies, may be nil: then no image has controls.
+func (c *Client) Images(ctx context.Context, excludeNamespaces []string, policies Policies) ([]Image, error) {
 	excluded := map[string]bool{}
 	for _, ns := range excludeNamespaces {
 		if ns = strings.TrimSpace(ns); ns != "" {
@@ -148,6 +153,7 @@ func (c *Client) Images(ctx context.Context, excludeNamespaces []string) ([]Imag
 
 	type key struct{ ref, scanRef string }
 	namespaces := map[key]map[string]bool{}
+	guards := map[key]*guard{}
 	next := ""
 	for {
 		page, err := c.listPods(ctx, next)
@@ -159,6 +165,8 @@ func (c *Client) Images(ctx context.Context, excludeNamespaces []string) ([]Imag
 			if excluded[ns] || pod.Status.Phase == "Succeeded" || pod.Status.Phase == "Failed" {
 				continue
 			}
+			ingress := policies.restricting(ns, pod.Metadata.Labels, pod.Spec.HostNetwork, "Ingress")
+			egress := policies.restricting(ns, pod.Metadata.Labels, pod.Spec.HostNetwork, "Egress")
 			running := map[string]string{} // container name -> digest reference
 			for _, st := range append(pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses...) {
 				running[st.Name] = pinnedRef(st.ImageID)
@@ -173,8 +181,11 @@ func (c *Client) Images(ctx context.Context, excludeNamespaces []string) ([]Imag
 				}
 				if namespaces[k] == nil {
 					namespaces[k] = map[string]bool{}
+					guards[k] = &guard{}
 				}
 				namespaces[k][ns] = true
+				guards[k].ingress.add(ingress)
+				guards[k].egress.add(egress)
 			}
 		}
 		if next = page.Metadata.Continue; next == "" {
@@ -197,6 +208,8 @@ func (c *Client) Images(ctx context.Context, excludeNamespaces []string) ([]Imag
 			for ns := range set {
 				namespaces[keys[0]][ns] = true
 			}
+			guards[keys[0]].ingress.merge(guards[unpinned].ingress)
+			guards[keys[0]].egress.merge(guards[unpinned].egress)
 			delete(namespaces, unpinned)
 		}
 	}
@@ -207,7 +220,7 @@ func (c *Client) Images(ctx context.Context, excludeNamespaces []string) ([]Imag
 
 	images := make([]Image, 0, len(namespaces))
 	for k, set := range namespaces {
-		img := Image{Ref: k.ref, ScanRef: k.scanRef}
+		img := Image{Ref: k.ref, ScanRef: k.scanRef, Controls: guards[k].controls()}
 		if variants[k.ref] > 1 && k.scanRef != k.ref {
 			_, digest, _ := strings.Cut(k.scanRef, "@")
 			img.asset = k.ref + "@" + digest
@@ -223,41 +236,57 @@ func (c *Client) Images(ctx context.Context, excludeNamespaces []string) ([]Imag
 }
 
 func (c *Client) listPods(ctx context.Context, continueToken string) (*podList, error) {
-	u := c.APIServer + "/api/v1/pods?limit=500"
+	var page podList
+	if err := c.list(ctx, "pods", "/api/v1/pods", continueToken, &page); err != nil {
+		return nil, err
+	}
+	return &page, nil
+}
+
+// list reads one page of a cluster-wide list into page. what names the
+// resource in errors.
+func (c *Client) list(ctx context.Context, what, path, continueToken string, page any) error {
+	u := c.APIServer + path + "?limit=500"
 	if continueToken != "" {
 		u += "&continue=" + url.QueryEscape(continueToken)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Token)
 	req.Header.Set("Accept", "application/json")
 
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("list pods: %w", err)
+		return fmt.Errorf("list %s: %w", what, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return nil, fmt.Errorf("list pods: %s: %s", resp.Status, strings.TrimSpace(string(body)))
+		return fmt.Errorf("list %s: %s: %s", what, resp.Status, strings.TrimSpace(string(body)))
 	}
-	var page podList
-	if err := json.NewDecoder(resp.Body).Decode(&page); err != nil {
-		return nil, fmt.Errorf("decode pod list: %w", err)
+	if err := json.NewDecoder(resp.Body).Decode(page); err != nil {
+		return fmt.Errorf("decode %s list: %w", what, err)
 	}
-	return &page, nil
+	return nil
 }
 
 // IngestQuery is the query string the scan job appends to the app's /ingest
-// endpoint for an image.
+// endpoint for an image. Controls travel as JSON, and are left out when there
+// are none.
 func IngestQuery(img Image) string {
-	return url.Values{
+	q := url.Values{
 		"asset":      {img.Asset()},
 		"source":     {Source},
 		"namespaces": {strings.Join(img.Namespaces, ",")},
-	}.Encode()
+	}
+	if len(img.Controls) > 0 {
+		if controls, err := json.Marshal(img.Controls); err == nil {
+			q.Set("controls", string(controls))
+		}
+	}
+	return q.Encode()
 }
 
 // WriteTargets writes one "<reference to scan>\t<ingest query>" line per

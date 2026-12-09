@@ -24,7 +24,13 @@ type AssetPosture struct {
 	Counts      map[string]int `json:"counts"`
 	KEV         int            `json:"kev"`
 	Total       int            `json:"total"`
-	Rows        []ScanRow      `json:"rows,omitempty"`
+	// Controls are what the scan saw around the asset's pods. Mitigated counts
+	// the findings one of them mitigates, KEVMitigated those of them that are
+	// on the KEV list.
+	Controls     []Control `json:"controls,omitempty"`
+	Mitigated    int       `json:"mitigated,omitempty"`
+	KEVMitigated int       `json:"kevMitigated,omitempty"`
+	Rows         []ScanRow `json:"rows,omitempty"`
 }
 
 type assetStore struct {
@@ -105,13 +111,19 @@ func (s *assetStore) check(ctx context.Context) error {
 	return nil
 }
 
-func (s *assetStore) put(ctx context.Context, name, source, format string, namespaces []string, rows []ScanRow) (*AssetPosture, error) {
+func (s *assetStore) put(ctx context.Context, name, source, format string, namespaces []string, controls []Control, rows []ScanRow) (*AssetPosture, error) {
 	counts := map[string]int{}
-	kev := 0
+	kev, mitigated, kevMitigated := 0, 0, 0
 	for _, row := range rows {
 		counts[row.Severity]++
 		if row.KEV {
 			kev++
+		}
+		if row.Mitigation != nil {
+			mitigated++
+			if row.KEV {
+				kevMitigated++
+			}
 		}
 	}
 	p := &AssetPosture{
@@ -123,7 +135,11 @@ func (s *assetStore) put(ctx context.Context, name, source, format string, names
 		Counts:      counts,
 		KEV:         kev,
 		Total:       len(rows),
-		Rows:        rows,
+
+		Controls:     controls,
+		Mitigated:    mitigated,
+		KEVMitigated: kevMitigated,
+		Rows:         rows,
 	}
 	if err := s.request(ctx, http.MethodPut, "/v1/assets", p, nil); err != nil {
 		return nil, err
@@ -155,6 +171,9 @@ func (s *assetStore) list(ctx context.Context) ([]*AssetPosture, error) {
 	sort.Slice(result.Assets, func(i, j int) bool {
 		a, b := result.Assets[i], result.Assets[j]
 		switch {
+		// Actively exploited findings that nothing mitigates come first.
+		case a.KEV-a.KEVMitigated != b.KEV-b.KEVMitigated:
+			return a.KEV-a.KEVMitigated > b.KEV-b.KEVMitigated
 		case a.KEV != b.KEV:
 			return a.KEV > b.KEV
 		case a.Counts["CRITICAL"] != b.Counts["CRITICAL"]:

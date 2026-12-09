@@ -75,10 +75,10 @@ func TestAssetStoreRemoteOperations(t *testing.T) {
 		{Package: "log4j-core", CVE: "CVE-2021-44228", Severity: "CRITICAL", KEV: true},
 		{Package: "lodash", CVE: "CVE-2021-23337", Severity: "HIGH"},
 	}
-	if _, err := s.put(t.Context(), "ghcr.io/org/api:1.0", "cluster", "trivy", []string{"shop"}, rows); err != nil {
+	if _, err := s.put(t.Context(), "ghcr.io/org/api:1.0", "cluster", "trivy", []string{"shop"}, nil, rows); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.put(t.Context(), "payments-api", "api", "cyclonedx", nil, nil); err != nil {
+	if _, err := s.put(t.Context(), "payments-api", "api", "cyclonedx", nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.check(t.Context()); err != nil {
@@ -102,8 +102,30 @@ func TestAssetStoreRemoteOperations(t *testing.T) {
 		t.Error("list should not include rows")
 	}
 
+	// An asset whose actively exploited finding is mitigated lists below one
+	// where nothing stands in its way, and keeps the controls it was seen with.
+	controls := []Control{
+		{Type: controlIngressRestricted, Kind: "NetworkPolicy", Names: []string{"batch/default-deny"}},
+		{Type: controlEgressRestricted, Kind: "NetworkPolicy", Names: []string{"batch/default-deny"}},
+	}
+	guarded := []ScanRow{
+		{Package: "log4j-core", CVE: "CVE-2021-44228", Severity: "CRITICAL", KEV: true, Mitigation: &Mitigation{Control: "network-restricted"}},
+		{Package: "log4j-core", CVE: "CVE-2021-45046", Severity: "CRITICAL", KEV: true, Mitigation: &Mitigation{Control: "network-restricted"}},
+		{Package: "lodash", CVE: "CVE-2021-23337", Severity: "HIGH", Mitigation: &Mitigation{Control: "network-restricted"}},
+	}
+	if _, err := s.put(t.Context(), "batch-worker", "cluster", "cyclonedx", []string{"batch"}, controls, guarded); err != nil {
+		t.Fatal(err)
+	}
+	list, err = s.list(t.Context())
+	if err != nil || !reflect.DeepEqual(names(list), []string{"ghcr.io/org/api:1.0", "batch-worker", "payments-api"}) {
+		t.Fatalf("list = %v, err=%v", names(list), err)
+	}
+	if w := list[1]; w.KEV != 2 || w.KEVMitigated != 2 || w.Mitigated != 3 || !reflect.DeepEqual(w.Controls, controls) {
+		t.Errorf("guarded posture = %+v", w)
+	}
+
 	removed, err := s.prune(t.Context(), "cluster", []string{"not-present"})
-	if err != nil || !reflect.DeepEqual(removed, []string{"ghcr.io/org/api:1.0"}) {
+	if err != nil || !reflect.DeepEqual(removed, []string{"batch-worker", "ghcr.io/org/api:1.0"}) {
 		t.Errorf("pruned = %v, err=%v", removed, err)
 	}
 }

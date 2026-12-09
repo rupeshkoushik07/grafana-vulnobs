@@ -121,11 +121,12 @@ func (a *App) handleScan(w http.ResponseWriter, req *http.Request) {
 // step), matches it against live OSV, and stores it as the latest posture for the
 // named asset. This is what turns manual uploads into continuous monitoring.
 //
-//	POST /resources/ingest?asset=<name>[&source=<who>][&namespaces=<a,b>]
+//	POST /resources/ingest?asset=<name>[&source=<who>][&namespaces=<a,b>][&controls=<json>]
 //
 // source records who pushed the scan ("cluster" for the scan CronJob, "api" by
 // default) so /prune can remove stale assets of one source only. namespaces
-// lists where the image runs.
+// lists where the image runs. controls lists the protections around every pod
+// that runs it (see Control); findings they mitigate are ranked lower.
 func (a *App) handleIngest(w http.ResponseWriter, req *http.Request) {
 	if req.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "use POST with a scan/SBOM body")
@@ -140,6 +141,11 @@ func (a *App) handleIngest(w http.ResponseWriter, req *http.Request) {
 	source := strings.TrimSpace(q.Get("source"))
 	if source == "" {
 		source = "api"
+	}
+	controls, err := parseControls(q.Get("controls"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
 	}
 
 	raw, err := io.ReadAll(io.LimitReader(req.Body, maxScanBytes))
@@ -160,12 +166,13 @@ func (a *App) handleIngest(w http.ResponseWriter, req *http.Request) {
 	}
 
 	rows := a.scanPackages(req.Context(), pkgs)
+	mitigateRows(rows, controls)
 	a.enrichRows(req.Context(), rows)
 	if a.storeErr != nil {
 		writeError(w, http.StatusServiceUnavailable, "authenticated storage API is not configured")
 		return
 	}
-	posture, err := a.store.put(req.Context(), asset, source, format, splitList(q.Get("namespaces")), rows)
+	posture, err := a.store.put(req.Context(), asset, source, format, splitList(q.Get("namespaces")), controls, rows)
 	if err != nil {
 		backend.Logger.Error("Could not persist ingested scan", "asset", asset, "error", err)
 		writeError(w, http.StatusBadGateway, "could not persist ingested scan")
@@ -178,6 +185,7 @@ func (a *App) handleIngest(w http.ResponseWriter, req *http.Request) {
 		"format":      posture.Format,
 		"total":       posture.Total,
 		"kev":         posture.KEV,
+		"mitigated":   posture.Mitigated,
 		"counts":      posture.Counts,
 		"lastScanned": posture.LastScanned,
 		// How many packages the report held and how many were checked, so a

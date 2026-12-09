@@ -75,3 +75,26 @@ func testToken(t *testing.T, key []byte, tenant string, expires int64) string {
 	_, _ = mac.Write([]byte(unsigned))
 	return unsigned + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
+
+// The API stores what it decodes, so a field missing from these structs would
+// be dropped without an error.
+func TestPostureKeepsControlsAndMitigations(t *testing.T) {
+	in := `{"asset":"redis:5-alpine","source":"cluster","format":"cyclonedx","lastScanned":"2026-12-09T09:00:00Z",` +
+		`"counts":{"CRITICAL":1},"kev":1,"total":1,` +
+		`"controls":[{"type":"ingress-restricted","kind":"NetworkPolicy","names":["payments/default-deny"]}],` +
+		`"mitigated":1,"kevMitigated":1,` +
+		`"rows":[{"package":"log4j-core","ecosystem":"Maven","version":"2.14.1","id":"GHSA-jfh8-c2jp-5v3q","cve":"CVE-2021-44228",` +
+		`"severity":"CRITICAL","severityScore":4,"fixedVersion":"2.15.0","summary":"","url":"","epss":0.9,"kev":true,"priority":500004,"action":"now",` +
+		`"mitigation":{"control":"network-restricted","kind":"NetworkPolicy","names":["payments/default-deny"],"reason":"behind a policy"}}]}`
+	var p posture
+	if err := json.Unmarshal([]byte(in), &p); err != nil {
+		t.Fatal(err)
+	}
+	out, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(out) != in {
+		t.Errorf("posture changed in storage:\n got %s\nwant %s", out, in)
+	}
+}

@@ -47,6 +47,12 @@ type ScanRow struct {
 	KEV      bool    `json:"kev"`
 	Priority int     `json:"priority"`
 	Action   string  `json:"action"`
+
+	// Set by mitigateRows when a control around the asset stands in the way of
+	// the vulnerability. Such a finding ranks below the ones nothing mitigates.
+	Mitigation *Mitigation `json:"mitigation,omitempty"`
+
+	vector string // the advisory's CVSS vector, for mitigateRows
 }
 
 // mapEcosystem maps a scanner's package type/ecosystem string to an OSV
@@ -435,6 +441,7 @@ func (a *App) scanPackages(ctx context.Context, pkgs []pkgRef) []ScanRow {
 					FixedVersion:  a.Fixed,
 					Summary:       a.Summary,
 					URL:           a.URL,
+					vector:        a.CVSS,
 				})
 			}
 			mu.Lock()
@@ -454,7 +461,7 @@ func (a *App) scanPackages(ctx context.Context, pkgs []pkgRef) []ScanRow {
 }
 
 // enrichRows adds EPSS + KEV exploit intel to each row, sets a priority (KEV, then
-// EPSS, then severity), and
+// whether a control mitigates it, then EPSS, then severity), and
 // re-sorts the rows so the ones that actually matter float to the top.
 func (a *App) enrichRows(ctx context.Context, rows []ScanRow) {
 	cves := make([]string, 0, len(rows))
@@ -468,7 +475,7 @@ func (a *App) enrichRows(ctx context.Context, rows []ScanRow) {
 		it := intel[rows[i].CVE]
 		rows[i].EPSS = it.EPSS
 		rows[i].KEV = it.KEV
-		rows[i].Priority = priorityScore(rows[i].SeverityScore, it.EPSS, it.KEV)
+		rows[i].Priority = priorityScore(rows[i].SeverityScore, it.EPSS, it.KEV, rows[i].Mitigation != nil)
 		rows[i].Action = actionLabel(it.EPSS, it.KEV)
 	}
 	sort.SliceStable(rows, func(i, j int) bool {

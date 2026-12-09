@@ -416,12 +416,14 @@
     //  1. discover (Vulnobs image): list the images of every pod outside the
     //     excluded namespaces, using a read-only service account token that
     //     only this container gets. Each image is pinned to the digest its
-    //     containers actually run, where the kubelet reports one.
+    //     containers actually run, where the kubelet reports one. It also notes
+    //     which images run only in pods whose traffic NetworkPolicies limit.
     //  2. trivy: write a CycloneDX SBOM (the package inventory, no findings) of
     //     each image; one that can't be pulled is skipped. Trivy doesn't match
     //     vulnerabilities here, so it downloads no vulnerability database.
     //  3. push (curl): send each SBOM to the app's /ingest, labelled with the
-    //     namespaces that run it, then /prune assets no longer running. The
+    //     namespaces that run it and the policies around it, then /prune
+    //     assets no longer running. The
     //     app matches the packages against OSV as they are known at that
     //     moment.
     scanner: {
@@ -436,7 +438,12 @@
         apiVersion: 'rbac.authorization.k8s.io/v1',
         kind: 'ClusterRole',
         metadata: { name: 'vulnobs-scanner' },
-        rules: [{ apiGroups: [''], resources: ['pods'], verbs: ['list'] }],
+        // Pods, for the images; NetworkPolicies, to tell which images run
+        // behind one (the app ranks their findings lower).
+        rules: [
+          { apiGroups: [''], resources: ['pods'], verbs: ['list'] },
+          { apiGroups: ['networking.k8s.io'], resources: ['networkpolicies'], verbs: ['list'] },
+        ],
       },
 
       clusterRoleBinding: {

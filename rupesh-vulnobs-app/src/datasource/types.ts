@@ -15,8 +15,8 @@ export interface MyQuery extends DataQuery {
   version?: string;
   // Direct lookup mode (CVE / GHSA / OSV id). Takes precedence when set.
   vulnId?: string;
-  // Ingested assets mode: the number returned per asset (kev, critical, high,
-  // moderate, low, unknown, total, or all).
+  // Ingested assets mode: the number returned per asset (kev, kev_unmitigated,
+  // critical, high, moderate, low, unknown, total, or all).
   metric?: string;
 }
 

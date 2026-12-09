@@ -98,6 +98,28 @@ func TestAssetsFrameMetrics(t *testing.T) {
 	}
 }
 
+// An asset behind a control alerts on kev but not on kev_unmitigated; one
+// scanned before controls were recorded counts every KEV finding.
+func TestAssetsFrameKevUnmitigated(t *testing.T) {
+	assets := []ingestedAsset{
+		{Asset: "guarded", KEV: 6, KEVMitigated: 6},
+		{Asset: "half", KEV: 3, KEVMitigated: 1},
+		{Asset: "open", KEV: 1},
+	}
+	frame, err := assetsFrame(assets, "kev_unmitigated")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := frame.Fields[3]
+	if f.Name != "kev_unmitigated" || f.At(0) != int64(0) || f.At(1) != int64(2) || f.At(2) != int64(1) {
+		t.Errorf("kev_unmitigated column = %s %v %v %v", f.Name, f.At(0), f.At(1), f.At(2))
+	}
+	kev, err := assetsFrame(assets, "kev")
+	if err != nil || kev.Fields[3].At(0) != int64(6) {
+		t.Errorf("kev must still count mitigated findings: %v, err=%v", kev.Fields[3].At(0), err)
+	}
+}
+
 func TestLoadIngestedAssets(t *testing.T) {
 	if _, err := loadIngestedAssets(context.Background(), "", "", nil); err != errAssetsNotConfigured {
 		t.Errorf("empty settings: err = %v, want errAssetsNotConfigured", err)
