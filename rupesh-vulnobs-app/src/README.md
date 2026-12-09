@@ -1,50 +1,41 @@
-<!-- This README file is going to be the one displayed on the Grafana.com website for your plugin. Uncomment and replace the content here before publishing.
-
-Remove any remaining comments before publishing as these may be displayed on Grafana.com -->
-
 # Vulnobs
 
-<!-- To help maximize the impact of your README and improve usability for users, we propose the following loose structure:
+Vulnerability observability for Grafana. Vulnobs finds the known vulnerabilities in what you run, ranks them by how likely they are to be exploited, and puts them next to your metrics, logs and traces, with Grafana alerting on top.
 
-**BEFORE YOU BEGIN**
-- Ensure all links are absolute URLs so that they will work when the README is displayed within Grafana and Grafana.com
-- Be inspired ✨
-  - [grafana-polystat-panel](https://github.com/grafana/grafana-polystat-panel)
-  - [volkovlabs-variable-panel](https://github.com/volkovlabs/volkovlabs-variable-panel)
+![Findings of an image running in a cluster, ranked by exploit risk, with the ones a NetworkPolicy mitigates marked](https://raw.githubusercontent.com/rupeshkoushik07/grafana-vulnobs/main/docs/screenshots/workload-findings-mitigated.png)
 
-**ADD SOME BADGES**
+## What it does
 
-Badges convey useful information at a glance for users whether in the Catalog or viewing the source code. You can use the generator on [Shields.io](https://shields.io/badges/dynamic-json-badge) together with the Grafana.com API
-to create dynamic badges that update automatically when you publish a new version to the marketplace.
+- **Search** a package, a CVE or a GHSA id across [OSV](https://osv.dev).
+- **Scan** a Trivy, Grype, CycloneDX or SPDX report. Every package in it is matched against live OSV, so the result reflects what is known now, not when the report was made.
+- **Assets** shows the latest findings of every image a scanner has sent, most urgent first. With the optional cluster scan job, that is every image running in a Kubernetes cluster.
+- **Ranked by exploit risk.** Findings in the [CISA KEV](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) catalog come first, then the rest by [EPSS](https://www.first.org/epss/) exploit probability, then by severity. A moderate CVE that is being exploited ranks above a critical one that is not.
+- **Ranked by what the environment allows.** When NetworkPolicies limit traffic to and from every pod that runs an image, its findings that are exploited over the network are marked *mitigated* and ranked lower, with the policy named. Nothing is hidden.
+- **Dashboards and alerts.** The bundled **Vulnobs** data source answers package and CVE queries, and returns one row per scanned asset with a count (actively exploited, critical, high and so on) that alert rules can use.
 
-- For the URL parameter use `https://grafana.com/api/plugins/your-plugin-id`.
-- Example queries:
-  - Downloads: `$.downloads`
-  - Catalog Version: `$.version`
-  - Grafana Dependency: `$.grafanaDependency`
-  - Signature Type: `$.versionSignatureType`
-- Optionally, for the logo parameter use `grafana`.
-
-Full example: ![Dynamic JSON Badge](https://img.shields.io/badge/dynamic/json?logo=grafana&query=$.version&url=https://grafana.com/api/plugins/grafana-polystat-panel&label=Marketplace&prefix=v&color=F47A20)
-
-Consider other [badges](https://shields.io/badges) as you feel appropriate for your project.
-
-## Overview / Introduction
-Provide one or more paragraphs as an introduction to your plugin to help users understand why they should use it.
-
-Consider including screenshots:
-- in [plugin.json](https://grafana.com/developers/plugin-tools/reference/plugin-json#info) include them as relative links.
-- in the README ensure they are absolute URLs.
+![Assets page listing two deployments with their severity counts and actively exploited findings](https://raw.githubusercontent.com/rupeshkoushik07/grafana-vulnobs/main/docs/screenshots/workloads-mitigated.png)
 
 ## Requirements
-List any requirements or dependencies they may need to run the plugin.
 
-## Getting Started
-Provide a quick start on how to configure and use the plugin.
+- Grafana 12.3.0 or later.
+- Outbound HTTPS from Grafana to `api.osv.dev`, `api.first.org` and `www.cisa.gov`. These are public feeds and need no credentials.
+- For the **Assets** page and the data source's **Ingested assets** query: a Vulnobs Storage API backed by PostgreSQL, which keeps the findings. **Search** and **Scan** work without it.
+- Optional: a Kubernetes cluster, if you want the scan job to send the images running in it.
+
+## Getting started
+
+1. Enable the app, then open **More apps → Vulnobs → Search** and look up a package or a CVE such as `CVE-2021-44228`.
+2. Open **Scan** and upload a report from your scanner to see its findings ranked.
+3. To keep findings and list them under **Assets**, open **Configuration** and fill in **Storage API URL** and **Storage API token**.
+4. Add a **Vulnobs** data source with the same URL and token. Use it in Explore, in dashboard panels and in alert rules; an alert on the **Actively exploited (CISA KEV)** count fires for every asset that has an exploited vulnerability.
+5. Send reports from a scanner or a CI job to the app's `/ingest` endpoint, or let the cluster scan job do it for every running image.
 
 ## Documentation
-If your project has dedicated documentation available for users, provide links here. For help in following Grafana's style recommendations for technical documentation, refer to our [Writer's Toolkit](https://grafana.com/docs/writers-toolkit/).
+
+- [Project README](https://github.com/rupeshkoushik07/grafana-vulnobs#readme): architecture, data flow and screenshots.
+- [Kubernetes deployment](https://github.com/rupeshkoushik07/grafana-vulnobs/blob/main/deploy/tanka/README.md): the storage API, the cluster scan job, the workloads view and **Scan now**.
+- [Changelog](https://github.com/rupeshkoushik07/grafana-vulnobs/blob/main/rupesh-vulnobs-app/CHANGELOG.md).
 
 ## Contributing
-Do you want folks to contribute to the plugin or provide feedback through specific means? If so, tell them how!
--->
+
+Bug reports and feature requests are welcome in the [issue tracker](https://github.com/rupeshkoushik07/grafana-vulnobs/issues). To report a security problem, follow the [security policy](https://github.com/rupeshkoushik07/grafana-vulnobs/blob/main/SECURITY.md).
