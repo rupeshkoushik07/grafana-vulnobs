@@ -110,6 +110,11 @@ its findings that are exploited over the network as *mitigated* and ranks them l
 <sub>Recorded against a local kind cluster. Played at 2× speed, the waits at 6×.
 Full recording at normal speed (3 min 14 s): [docs/vulnobs-demo.mp4](docs/vulnobs-demo.mp4).</sub>
 
+**Scan:** upload a Trivy, Grype, CycloneDX or SPDX report. Every package is matched against
+live OSV, and findings are ranked by CISA KEV and EPSS, so actively exploited CVEs come first.
+
+![Scan results for a CycloneDX SBOM, with actively exploited Log4Shell CVEs ranked first](docs/screenshots/scan-cyclonedx.png)
+
 **Workloads:** with `showWorkloads` on, the Assets page lists what is running in the cluster
 before anything has been scanned:
 
@@ -151,9 +156,7 @@ to `/ingest`), most urgent first:
 
 ![Lookup of CVE-2021-44228](docs/screenshots/search-cve.png)
 
-**Scan:** upload a Trivy, Grype, CycloneDX or SPDX report. Every package is matched against
-live OSV, and findings are ranked by CISA KEV and EPSS, so actively exploited CVEs come first.
-Here, the CycloneDX SBOM of a container image (OS packages are skipped):
+**Scan** a CycloneDX SBOM of a container image (OS packages are skipped):
 
 ![Scan results for the CycloneDX SBOM of a container image, with 54 OS packages skipped](docs/screenshots/scan-cyclonedx-image.png)
 
