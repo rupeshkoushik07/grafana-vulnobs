@@ -113,6 +113,11 @@ Each mitigated finding carries the reason and the policies behind it, by namespa
 name, on the Assets page and in `GET /resources/asset`. Nothing is hidden or suppressed: the
 package is still vulnerable, and the finding is still counted.
 
+To see it on the local demo cluster, run `tools/kind-demo.sh add-vulnerable`, then
+`tools/kind-demo.sh protect` (it applies
+[`examples/kind-demo/payments-network-policy.yaml`](../../examples/kind-demo/payments-network-policy.yaml)),
+and click **Scan now**.
+
 What counts as limited, for one pod and one direction:
 
 - at least one NetworkPolicy selects the pod for that direction, and

@@ -1,0 +1,16 @@
+# Limits traffic to and from every pod in the payments namespace: nothing may
+# connect to them, and they may only make DNS lookups. Deployed by
+# `tools/kind-demo.sh protect` to show the findings of payments-api that are
+# exploited over the network being marked as mitigated at the next scan.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: payments
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  egress:
+    - ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}

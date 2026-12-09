@@ -90,6 +90,7 @@ old images for it to find:
 tools/kind-demo.sh up               # build, create the cluster, deploy everything
 tools/kind-demo.sh open             # Grafana on http://localhost:3000
 tools/kind-demo.sh add-vulnerable   # deploy a Log4Shell test app and watch it appear
+tools/kind-demo.sh protect          # put a NetworkPolicy around it and watch its findings rank lower
 tools/kind-demo.sh down             # delete the cluster
 ```
 
@@ -98,14 +99,16 @@ Open **More apps → Vulnobs → Assets**: the workloads are listed as *not scan
 
 ## Screenshots
 
-**From a deployment to its vulnerabilities, without running a scanner by hand:** a workload is
-deployed with `kubectl`, shows up on the Assets page as *not scanned yet*, and **Scan now**
-fills in its findings. Needs `showWorkloads` and `scanNow` (see the Tanka README).
+**From a workload to its vulnerabilities, without running a scanner by hand:** a workload
+running in the cluster shows up on the Assets page as *not scanned yet*, and **Scan now** fills
+in its findings. Then a NetworkPolicy is put around it with `kubectl`, and the next scan marks
+its findings that are exploited over the network as *mitigated* and ranks them lower. Needs
+`showWorkloads` and `scanNow` (see the Tanka README).
 
-![Terminal listing Vulnobs' pods and deploying payments-api with kubectl, then the Assets page listing it as not scanned yet, Scan now being clicked, the Scanning now box and the scan job's pod in kubectl, and the findings appearing](docs/screenshots/cluster-scan-now.gif)
+![Terminal listing Vulnobs' pods and the payments-api deployment with no NetworkPolicy, then the Assets page listing it as not scanned yet, Scan now being clicked, the Scanning now box and its six actively exploited findings; then kubectl applying a default-deny NetworkPolicy, a second Scan now, and the same findings marked mitigated with the policy named](docs/screenshots/cluster-scan-now.gif)
 
 <sub>Recorded against a local kind cluster. Played at 2× speed, the waits at 6×.
-Full recording at normal speed (2 min 53 s): [docs/vulnobs-demo.mp4](docs/vulnobs-demo.mp4).</sub>
+Full recording at normal speed (3 min 14 s): [docs/vulnobs-demo.mp4](docs/vulnobs-demo.mp4).</sub>
 
 **Scan:** upload a Trivy, Grype, CycloneDX or SPDX report. Every package is matched against
 live OSV, and findings are ranked by CISA KEV and EPSS, so actively exploited CVEs come first.
@@ -122,6 +125,15 @@ workload has its findings, most urgent first:
 
 ![Assets page after a scan, each deployment with severity counts and actively exploited findings](docs/screenshots/workloads-scanned.png)
 
+**Ranked by what the environment allows:** put a NetworkPolicy around a workload that limits
+traffic to and from every pod running its image, and at the next scan its findings that are
+exploited over the network are marked *mitigated* and ranked lower, with the policy named.
+Nothing is hidden, and the list says how many of the actively exploited findings that covers:
+
+![Findings for the Log4Shell test application behind a default-deny NetworkPolicy: 121 of 124 marked mitigated, with a callout naming the policy payments/default-deny](docs/screenshots/workload-findings-mitigated.png)
+
+![Assets page listing two deployments; payments-api shows 6 actively exploited findings, 6 mitigated](docs/screenshots/workloads-mitigated.png)
+
 <details>
 <summary>More screenshots</summary>
 
@@ -132,14 +144,6 @@ workload has its findings, most urgent first:
 **A workload's image**, with the findings from its CycloneDX SBOM:
 
 ![Findings for the Log4Shell test application, six actively exploited](docs/screenshots/workload-findings.png)
-
-**The same image behind a NetworkPolicy** that limits traffic to and from every pod running
-it. The findings exploited over the network are marked *mitigated* and ranked lower, with the
-policy named, and the workloads list says how many of the actively exploited ones that covers:
-
-![Findings for the Log4Shell test application behind a default-deny NetworkPolicy: 121 of 124 marked mitigated, with a callout naming the policy billing/default-deny](docs/screenshots/workload-findings-mitigated.png)
-
-![Assets page listing four deployments; the one in the billing namespace shows 6 actively exploited findings, 6 mitigated](docs/screenshots/workloads-mitigated.png)
 
 **Assets:** the latest scan of every image running in the cluster (and anything else pushed
 to `/ingest`), most urgent first:
