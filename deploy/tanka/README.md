@@ -63,7 +63,7 @@ deploy/tanka/
 | Service | `grafana` | exposes Grafana on `:3000` |
 | Deployment, Service | `vulnobs-storage` | authenticated API in front of the PostgreSQL asset store |
 | ServiceAccount | `vulnobs-scanner` | identity of the scan job |
-| ClusterRole, ClusterRoleBinding | `vulnobs-scanner` | lets the scan job **list pods**, nothing else |
+| ClusterRole, ClusterRoleBinding | `vulnobs-scanner` | lets the scan job **list pods and NetworkPolicies**, nothing else |
 | CronJob | `vulnobs-scan` | discover images → CycloneDX SBOM (Trivy) → push to `/ingest` → prune (see below) |
 | ServiceAccount | `vulnobs-grafana` | only with `scanNow=true` or `showWorkloads=true` — the app's identity in Kubernetes |
 | Role, RoleBinding | `vulnobs-scan-now` | only with `scanNow=true` — lets the app start the scan job (see below) |
@@ -78,7 +78,11 @@ Each run of `vulnobs-scan` is one pod with three steps sharing a scratch volume:
 1. **discover** runs `vulnobs-discover` from the Vulnobs image. It lists the pods in every
    namespace except `excludeNamespaces`, collects the images of pods that haven't finished,
    and notes which namespaces run each one. It is the only step that gets the service
-   account token, and that token can only list pods.
+   account token, and that token can only list pods and NetworkPolicies.
+
+   It also reads the cluster's NetworkPolicies and notes, for each image, whether **every**
+   pod that runs it has its traffic limited to named peers, inbound and outbound. The app
+   uses that to [rank findings by what the environment allows](#findings-ranked-by-what-the-environment-allows).
 
    Each image is **pinned to the digest its containers run**, as reported by the kubelet
    (`status.containerStatuses[].imageID`), so the SBOM describes what is deployed even if
@@ -94,6 +98,52 @@ Each run of `vulnobs-scan` is one pod with three steps sharing a scratch volume:
    and `source=cluster`, then calls `/prune` to remove cluster assets that are no longer
    running. Images that were found but failed to scan are kept, so a transient failure
    doesn't delete earlier results. Assets pushed by anything else are never pruned.
+
+## Findings ranked by what the environment allows
+
+Two images with the same vulnerability are not equally exposed. When every pod that runs an
+image sits behind NetworkPolicies that limit its traffic **in both directions** to named
+peers, the app marks that image's findings that are exploited over the network (CVSS attack
+vector `AV:N`) as *mitigated* and ranks them below the rest: actively exploited (KEV)
+findings still come first, then whether anything mitigates the finding, then EPSS, then
+severity. A mitigated actively exploited finding stays above everything that is not actively
+exploited.
+
+Each mitigated finding carries the reason and the policies behind it, by namespace and
+name, on the Assets page and in `GET /resources/asset`. Nothing is hidden or suppressed: the
+package is still vulnerable, and the finding is still counted.
+
+What counts as limited, for one pod and one direction:
+
+- at least one NetworkPolicy selects the pod for that direction, and
+- none of the policies selecting it lets everyone through: a rule without peers, a rule for
+  `0.0.0.0/0` or `::/0`, or a rule for every pod in every namespace. An egress rule to any
+  address that only opens port 53 (DNS) doesn't count as a way out.
+
+An image is not marked when any pod running it is outside such policies, runs on the host
+network (NetworkPolicies don't apply there), or is limited in one direction only: a CVSS
+vector says a vulnerability is exploited over the network, not which side opens the
+connection. A finding without a CVSS vector is never marked. Pods in `excludeNamespaces`
+are not looked at, here as everywhere else in the scan: an image that also runs
+unprotected in one of those namespaces can still be marked.
+
+Things to know:
+
+- **It holds as of the last scan.** Every scan reads the policies again and replaces what
+  was stored, so a policy that was removed or opened stops counting at the next scheduled
+  scan, or right away with **Scan now**.
+- **It reads what is declared.** A NetworkPolicy only has an effect if the cluster's network
+  plugin (CNI) enforces it; the scan job can't check that.
+- **The provisioned alert rule doesn't change.** It still fires for every asset with an
+  actively exploited vulnerability, mitigated or not. To be alerted only about the ones
+  nothing mitigates, point the rule (or your own) at the data source's `kev_unmitigated`
+  metric instead of `kev`: it is `kev` minus the mitigated findings.
+- Scans pushed to `/ingest` from elsewhere can say the same with the `controls` query
+  parameter, a JSON list such as
+  `[{"type":"ingress-restricted","kind":"NetworkPolicy","names":["shop/default-deny"]},{"type":"egress-restricted","kind":"NetworkPolicy","names":["shop/default-deny"]}]`.
+  Without it, findings are ranked as before.
+- A scan job that is not allowed to list NetworkPolicies (a ClusterRole from an earlier
+  version) says so in its log and scans as before.
 
 ## Render it (no cluster needed)
 

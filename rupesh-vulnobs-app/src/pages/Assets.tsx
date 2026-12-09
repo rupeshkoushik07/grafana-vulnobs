@@ -7,7 +7,7 @@ import { PluginPage, getBackendSrv } from '@grafana/runtime';
 import { Alert, Badge, Button, InteractiveTable, LoadingPlaceholder, useStyles2, type Column } from '@grafana/ui';
 import pluginJson from '../plugin.json';
 import { testIds } from '../components/testIds';
-import { ScanResults, type ScanRow } from '../components/ScanResults/ScanResults';
+import { ScanResults, type ResultStat, type ScanRow } from '../components/ScanResults/ScanResults';
 import { SEVERITY_ORDER, severityColor } from '../severity';
 
 const API = `/api/plugins/${pluginJson.id}/resources`;
@@ -21,6 +21,9 @@ export interface AssetSummary {
   counts: Record<string, number>;
   kev: number;
   total: number;
+  /** Findings a control around the asset's pods mitigates, and how many of those are actively exploited. */
+  mitigated?: number;
+  kevMitigated?: number;
 }
 
 interface AssetDetail extends AssetSummary {
@@ -233,12 +236,25 @@ function assetFor(img: WorkloadImage, byName: Map<string, AssetSummary>): AssetS
   return (img.digest ? byName.get(`${img.image}@${img.digest}`) : undefined) ?? byName.get(img.image);
 }
 
+// Actively exploited findings that nothing in the asset's environment mitigates.
+function unmitigatedKev(a: AssetSummary): number {
+  return a.kev - (a.kevMitigated ?? 0);
+}
+
+function kevLabel(a: AssetSummary): string {
+  if (a.kev <= 0) {
+    return '0';
+  }
+  return a.kevMitigated ? `🔥 ${a.kev} (${a.kevMitigated} mitigated)` : `🔥 ${a.kev}`;
+}
+
 // Not scanned yet first (they need a scan), then the most urgent findings.
 function compareRows(a: WorkloadRow, b: WorkloadRow): number {
   if (!a.asset || !b.asset) {
     return a.asset ? 1 : b.asset ? -1 : a.id.localeCompare(b.id);
   }
   return (
+    unmitigatedKev(b.asset) - unmitigatedKev(a.asset) ||
     b.asset.kev - a.asset.kev ||
     (b.asset.counts?.CRITICAL ?? 0) - (a.asset.counts?.CRITICAL ?? 0) ||
     (b.asset.counts?.HIGH ?? 0) - (a.asset.counts?.HIGH ?? 0) ||
@@ -440,7 +456,7 @@ function AssetList({ onSelect }: { onSelect: (asset: string) => void }) {
     {
       id: 'kev',
       header: 'Actively exploited',
-      cell: ({ row: { original: a } }) => <span>{a.kev > 0 ? `🔥 ${a.kev}` : '0'}</span>,
+      cell: ({ row: { original: a } }) => <span>{kevLabel(a)}</span>,
     },
     { id: 'total', header: 'Total' },
     {
@@ -509,7 +525,7 @@ function AssetList({ onSelect }: { onSelect: (asset: string) => void }) {
     {
       id: 'kev',
       header: 'Actively exploited',
-      cell: ({ row: { original: r } }) => <span>{!r.asset ? '—' : r.asset.kev > 0 ? `🔥 ${r.asset.kev}` : '0'}</span>,
+      cell: ({ row: { original: r } }) => <span>{r.asset ? kevLabel(r.asset) : '—'}</span>,
     },
     {
       id: 'lastScanned',
@@ -730,6 +746,14 @@ function AssetDetailView({ name, onBack }: { name: string; onBack: () => void })
 
   const rows = asset?.rows ?? [];
   const vulnerablePackages = new Set(rows.map((r) => `${r.ecosystem} ${r.package} ${r.version}`)).size;
+  const stats: ResultStat[] = [
+    { label: 'Vulnerable packages', value: vulnerablePackages },
+    { label: 'Vulnerabilities', value: asset?.total ?? 0 },
+    { label: '🔥 Actively exploited', value: asset?.kev ?? 0 },
+  ];
+  if (asset?.mitigated) {
+    stats.push({ label: 'Mitigated', value: asset.mitigated, muted: true });
+  }
 
   return (
     <>
@@ -755,11 +779,7 @@ function AssetDetailView({ name, onBack }: { name: string; onBack: () => void })
             </>
           }
           rows={rows}
-          stats={[
-            { label: 'Vulnerable packages', value: vulnerablePackages },
-            { label: 'Vulnerabilities', value: asset.total },
-            { label: '🔥 Actively exploited', value: asset.kev },
-          ]}
+          stats={stats}
         />
       )}
     </>

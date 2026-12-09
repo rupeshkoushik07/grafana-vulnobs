@@ -4,6 +4,15 @@
 
 ### Features
 
+- **Findings ranked by what the environment allows** — the cluster scan now notes which
+  images run only in pods whose traffic NetworkPolicies limit, inbound and outbound. Their
+  findings that are exploited over the network (CVSS `AV:N`) are marked *mitigated*, with
+  the policies named as the reason, and rank below the rest: KEV first, then whether
+  anything mitigates the finding, then EPSS, then severity. Nothing is hidden, and it holds
+  only as of the last scan. The scan job's ClusterRole gains `list` on `networkpolicies`;
+  `/ingest` takes the same information as a `controls` parameter. The data source's
+  **Ingested assets** query has a new `kev_unmitigated` metric, for alert rules that should
+  leave mitigated findings out; the provisioned rule still uses `kev`.
 - **The scan job's pod on the Assets page** — while a cluster scan runs, the workloads view
   shows the scan job's own pod in a *Scanning now* box: its name, its namespace, the step
   it is on (finding the images, building the SBOMs, sending them) and the images it runs.

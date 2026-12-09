@@ -10,3 +10,9 @@ rules:
   - pods
   verbs:
   - list
+- apiGroups:
+  - networking.k8s.io
+  resources:
+  - networkpolicies
+  verbs:
+  - list

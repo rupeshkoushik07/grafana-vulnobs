@@ -26,19 +26,29 @@ type ingestedAsset struct {
 	KEV         int            `json:"kev"`
 	Total       int            `json:"total"`
 	LastScanned time.Time      `json:"lastScanned"`
+	// KEVMitigated counts the actively exploited findings that a control
+	// around the asset's pods mitigated at the last scan.
+	KEVMitigated int `json:"kevMitigated"`
+}
+
+// kevUnmitigated is the number of actively exploited findings that nothing in
+// the asset's environment stands in the way of.
+func kevUnmitigated(a ingestedAsset) int {
+	return max(a.KEV-a.KEVMitigated, 0)
 }
 
 var assetMetrics = map[string]func(ingestedAsset) int{
-	"kev":      func(a ingestedAsset) int { return a.KEV },
-	"critical": func(a ingestedAsset) int { return a.Counts["CRITICAL"] },
-	"high":     func(a ingestedAsset) int { return a.Counts["HIGH"] },
-	"moderate": func(a ingestedAsset) int { return a.Counts["MODERATE"] },
-	"low":      func(a ingestedAsset) int { return a.Counts["LOW"] },
-	"unknown":  func(a ingestedAsset) int { return a.Counts["UNKNOWN"] },
-	"total":    func(a ingestedAsset) int { return a.Total },
+	"kev":             func(a ingestedAsset) int { return a.KEV },
+	"kev_unmitigated": kevUnmitigated,
+	"critical":        func(a ingestedAsset) int { return a.Counts["CRITICAL"] },
+	"high":            func(a ingestedAsset) int { return a.Counts["HIGH"] },
+	"moderate":        func(a ingestedAsset) int { return a.Counts["MODERATE"] },
+	"low":             func(a ingestedAsset) int { return a.Counts["LOW"] },
+	"unknown":         func(a ingestedAsset) int { return a.Counts["UNKNOWN"] },
+	"total":           func(a ingestedAsset) int { return a.Total },
 }
 
-var allMetrics = []string{"critical", "high", "moderate", "low", "unknown", "kev", "total"}
+var allMetrics = []string{"critical", "high", "moderate", "low", "unknown", "kev", "kev_unmitigated", "total"}
 
 var errAssetsNotConfigured = errors.New("configure the authenticated storage API URL and token to query ingested assets")
 
@@ -85,7 +95,7 @@ func assetsFrame(assets []ingestedAsset, metric string) (*data.Frame, error) {
 	if metric == "all" {
 		metrics = allMetrics
 	} else if _, ok := assetMetrics[metric]; !ok {
-		return nil, fmt.Errorf("unknown metric %q (use one of kev, critical, high, moderate, low, unknown, total, all)", metric)
+		return nil, fmt.Errorf("unknown metric %q (use one of kev, kev_unmitigated, critical, high, moderate, low, unknown, total, all)", metric)
 	}
 
 	names := make([]string, 0, len(assets))

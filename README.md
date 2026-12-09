@@ -133,6 +133,14 @@ workload has its findings, most urgent first:
 
 ![Findings for the Log4Shell test application, six actively exploited](docs/screenshots/workload-findings.png)
 
+**The same image behind a NetworkPolicy** that limits traffic to and from every pod running
+it. The findings exploited over the network are marked *mitigated* and ranked lower, with the
+policy named, and the workloads list says how many of the actively exploited ones that covers:
+
+![Findings for the Log4Shell test application behind a default-deny NetworkPolicy: 121 of 124 marked mitigated, with a callout naming the policy billing/default-deny](docs/screenshots/workload-findings-mitigated.png)
+
+![Assets page listing four deployments; the one in the billing namespace shows 6 actively exploited findings, 6 mitigated](docs/screenshots/workloads-mitigated.png)
+
 **Assets:** the latest scan of every image running in the cluster (and anything else pushed
 to `/ingest`), most urgent first:
 
@@ -248,6 +256,14 @@ flowchart TB
   (strictly `KEV > EPSS > severity`: severity only breaks ties between findings with the
   same EPSS), so a CRITICAL-but-unexploited CVE can rank *below* a
   MODERATE-but-exploited one. `/enrich` exposes this engine on its own.
+- **Environment-aware ranking (app):** the same CVE is not equally exposed everywhere. The
+  scan job notes which images run only in pods whose traffic NetworkPolicies limit in both
+  directions; the app marks those images' network-exploitable findings (CVSS `AV:N`) as
+  *mitigated*, names the policies as the reason, and ranks them below the rest
+  (`KEV > not mitigated > EPSS > severity`). Nothing is hidden, and it only holds as of the
+  last scan: remove the policy and the next scan ranks the finding as before. The data
+  source's `kev_unmitigated` metric lets an alert rule leave mitigated findings out. See
+  [deploy/tanka/README.md](./deploy/tanka/README.md#findings-ranked-by-what-the-environment-allows).
 - **Continuous cluster scanning:** a standalone scanner CronJob, deployed via [Tanka](./deploy/tanka), lists the
   images of every running pod through the Kubernetes API, pins each to the digest that pod
   runs, writes a CycloneDX SBOM of it with Trivy, and pushes the SBOMs to `/ingest` with the
@@ -309,7 +325,7 @@ project — see its own `README.md` for details.
 A [Grafana Tanka](https://tanka.dev) environment in [`deploy/tanka/`](./deploy/tanka) deploys
 the whole stack to a cluster: the signed Vulnobs Grafana image on a persistent volume, and a
 CronJob that scans every image running in the cluster and feeds the Assets page and the alert
-rule. The scan job's service account can only list pods. The environment can also render a
+rule. The scan job's service account can only list pods and NetworkPolicies. The environment can also render a
 Kyverno policy that refuses to run the image unless its signature verifies.
 
 Every pull request and push to `main` deploys this environment to a throwaway kind cluster

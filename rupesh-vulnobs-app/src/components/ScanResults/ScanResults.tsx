@@ -4,6 +4,17 @@ import { GrafanaTheme2 } from '@grafana/data';
 import { Alert, Badge, BadgeColor, InteractiveTable, useStyles2, type Column } from '@grafana/ui';
 import { SEVERITY_ORDER, severityColor } from '../../severity';
 
+/**
+ * Why a finding ranks lower for an asset: a control around its pods (NetworkPolicies, as
+ * "namespace/name") stands in the way of what the vulnerability needs.
+ */
+export interface Mitigation {
+  control: string;
+  kind: string;
+  names: string[];
+  reason: string;
+}
+
 /** One (package, vulnerability) finding, as returned by the app's scan and asset endpoints. */
 export interface ScanRow {
   package: string;
@@ -20,6 +31,7 @@ export interface ScanRow {
   kev: boolean;
   priority: number;
   action: string;
+  mitigation?: Mitigation;
 }
 
 export interface ResultStat {
@@ -49,6 +61,17 @@ export function countKev(rows: ScanRow[]): number {
   return rows.filter((r) => r.kev).length;
 }
 
+/** The distinct controls behind the mitigated findings, e.g. "NetworkPolicy payments/default-deny". */
+function mitigatingControls(rows: ScanRow[]): string[] {
+  const controls = new Set<string>();
+  for (const r of rows) {
+    if (r.mitigation) {
+      controls.add(`${r.mitigation.kind} ${r.mitigation.names.join(', ')}`);
+    }
+  }
+  return [...controls];
+}
+
 /**
  * A scan's findings ranked by exploit risk: a summary card, a callout for
  * actively exploited vulnerabilities, severity counts and the findings table.
@@ -66,6 +89,8 @@ export function ScanResults({ title, format, subtitle, stats, rows, notice }: Pr
   }, [rows]);
 
   const kevCount = useMemo(() => countKev(rows), [rows]);
+  const mitigatedCount = useMemo(() => rows.filter((r) => r.mitigation).length, [rows]);
+  const controls = useMemo(() => mitigatingControls(rows), [rows]);
 
   const columns: Array<Column<ScanRow>> = [
     {
@@ -75,6 +100,7 @@ export function ScanResults({ title, format, subtitle, stats, rows, notice }: Pr
         <span className={s.priorityCell}>
           {r.kev && <span title="Actively exploited (CISA KEV)">🔥</span>}
           <Badge text={r.action} color={ACTION_COLOR[r.action] ?? 'darkgrey'} />
+          {r.mitigation && <Badge text="mitigated" color="green" icon="shield" tooltip={r.mitigation.reason} />}
         </span>
       ),
     },
@@ -128,6 +154,17 @@ export function ScanResults({ title, format, subtitle, stats, rows, notice }: Pr
         >
           These carry a 🔥 and are ranked first — patch them now. The rest are ordered by exploit probability (EPSS), so
           severity alone no longer sets the order.
+        </Alert>
+      )}
+
+      {mitigatedCount > 0 && (
+        <Alert
+          title={`${mitigatedCount} finding${mitigatedCount === 1 ? ' is' : 's are'} ranked lower: ${controls.join('; ')}`}
+          severity="info"
+        >
+          Traffic to and from every pod that runs this image was limited to named peers at the last scan, so
+          vulnerabilities that are exploited over the network rank below the rest of their kind. The packages are still
+          vulnerable: if the policy is removed or opened up, the next scan ranks them as before.
         </Alert>
       )}
 

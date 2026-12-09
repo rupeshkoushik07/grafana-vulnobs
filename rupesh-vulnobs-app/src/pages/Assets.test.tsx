@@ -68,6 +68,44 @@ describe('Assets page', () => {
     expect(fetchMock).toHaveBeenLastCalledWith(expect.objectContaining({ params: { name: summary.asset } }));
   });
 
+  test('shows which findings a control mitigates, and why', async () => {
+    const guarded = { ...summary, kev: 2, total: 2, mitigated: 1, kevMitigated: 1 };
+    const mitigated = {
+      ...row,
+      id: 'GHSA-7rjr-3q55-vv33',
+      cve: 'CVE-2021-45046',
+      priority: 50,
+      mitigation: {
+        control: 'network-restricted',
+        kind: 'NetworkPolicy',
+        names: ['shop/default-deny'],
+        reason: 'Exploited over the network (CVSS AV:N), and NetworkPolicy shop/default-deny limits traffic.',
+      },
+    };
+    fetchMock.mockImplementation(({ url }: { url: string }) =>
+      url.endsWith('/assets')
+        ? of({ data: { assets: [guarded], storage: { persistent: true } } })
+        : of({ data: { ...guarded, rows: [row, mitigated] } })
+    );
+
+    render(
+      <MemoryRouter>
+        <AssetsPage />
+      </MemoryRouter>
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: summary.asset }));
+
+    expect(await screen.findByText('CVE-2021-45046')).toBeInTheDocument();
+    // One badge, on the mitigated finding only, and a callout that names the control.
+    expect(screen.getAllByText('mitigated')).toHaveLength(1);
+    expect(screen.getByText(/1 finding is ranked lower: NetworkPolicy shop\/default-deny/)).toBeInTheDocument();
+    expect(screen.getByText('Mitigated')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'All assets' }));
+    expect(await screen.findByText('🔥 2 (1 mitigated)')).toBeInTheDocument();
+  });
+
   test('explains how to ingest when there are no assets', async () => {
     fetchMock.mockReturnValue(of({ data: { assets: [], storage: { persistent: false } } }));
 

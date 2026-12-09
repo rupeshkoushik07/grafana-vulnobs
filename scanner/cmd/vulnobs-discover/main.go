@@ -1,8 +1,9 @@
 // Command vulnobs-discover lists the container images running in the cluster
 // and writes the inputs for the Vulnobs scan CronJob: the images to scan with
 // their /ingest query strings, and the /prune request that drops assets no
-// longer running. It runs in the scan job with a service account that can list
-// pods.
+// longer running. It also notes which images run behind NetworkPolicies, for
+// the app to rank their findings by. It runs in the scan job with a service
+// account that can list pods and network policies.
 package main
 
 import (
@@ -40,7 +41,13 @@ func run(exclude, targetsPath, prunePath, saDir string) error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	images, err := client.Images(ctx, strings.Split(exclude, ","))
+	// Not being allowed to read NetworkPolicies must not stop the scan: without
+	// them findings are ranked on what is known about the vulnerability alone.
+	policies, err := client.NetworkPolicies(ctx)
+	if err != nil {
+		fmt.Printf("no network controls recorded: %v\n", err)
+	}
+	images, err := client.Images(ctx, strings.Split(exclude, ","), policies)
 	if err != nil {
 		return err
 	}
@@ -73,6 +80,9 @@ func run(exclude, targetsPath, prunePath, saDir string) error {
 			line = fmt.Sprintf("%s pinned to %s", img.Asset(), digest)
 		}
 		fmt.Printf("  %s (%s)\n", line, strings.Join(img.Namespaces, ", "))
+		for _, c := range img.Controls {
+			fmt.Printf("    %s by %s %s\n", c.Type, c.Kind, strings.Join(c.Names, ", "))
+		}
 	}
 	return nil
 }

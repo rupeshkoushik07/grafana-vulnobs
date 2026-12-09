@@ -4,6 +4,10 @@ apiVersion: 1
 # that has a vulnerability CISA lists as actively exploited. Each asset is its
 # own alert instance, labelled with the asset, its source and namespaces.
 # Notifications go to the default contact point; route them where you want.
+#
+# It counts every such vulnerability, including the ones a NetworkPolicy around
+# the asset mitigates. Change "metric: kev" to "metric: kev_unmitigated" to
+# leave those out.
 groups:
   - orgId: 1
     name: vulnobs

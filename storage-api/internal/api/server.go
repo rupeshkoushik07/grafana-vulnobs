@@ -27,7 +27,25 @@ type posture struct {
 	Counts      map[string]int `json:"counts"`
 	KEV         int            `json:"kev"`
 	Total       int            `json:"total"`
-	Rows        []finding      `json:"rows,omitempty"`
+	// What the scan saw around the asset's pods, and how many findings (and
+	// how many of the actively exploited ones) it mitigates.
+	Controls     []control `json:"controls,omitempty"`
+	Mitigated    int       `json:"mitigated,omitempty"`
+	KEVMitigated int       `json:"kevMitigated,omitempty"`
+	Rows         []finding `json:"rows,omitempty"`
+}
+
+type control struct {
+	Type  string   `json:"type"`
+	Kind  string   `json:"kind"`
+	Names []string `json:"names"`
+}
+
+type mitigation struct {
+	Control string   `json:"control"`
+	Kind    string   `json:"kind"`
+	Names   []string `json:"names"`
+	Reason  string   `json:"reason"`
 }
 
 type finding struct {
@@ -45,6 +63,8 @@ type finding struct {
 	KEV           bool    `json:"kev"`
 	Priority      int     `json:"priority"`
 	Action        string  `json:"action"`
+
+	Mitigation *mitigation `json:"mitigation,omitempty"`
 }
 
 type server struct {

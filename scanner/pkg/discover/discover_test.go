@@ -63,7 +63,7 @@ func TestImages(t *testing.T) {
 	defer srv.Close()
 
 	c := &Client{APIServer: srv.URL, Token: "test-token", HTTP: srv.Client()}
-	got, err := c.Images(context.Background(), []string{"kube-system", " "})
+	got, err := c.Images(context.Background(), []string{"kube-system", " "}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestImagesAPIError(t *testing.T) {
 	defer srv.Close()
 
 	c := &Client{APIServer: srv.URL, Token: "t", HTTP: srv.Client()}
-	_, err := c.Images(context.Background(), nil)
+	_, err := c.Images(context.Background(), nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "403") || !strings.Contains(err.Error(), "forbidden") {
 		t.Errorf("want a 403 error explaining the missing permission, got %v", err)
 	}
@@ -167,7 +167,7 @@ func TestImagesPinnedToRunningDigest(t *testing.T) {
 	defer srv.Close()
 
 	c := &Client{APIServer: srv.URL, Token: "t", HTTP: srv.Client()}
-	images, err := c.Images(context.Background(), nil)
+	images, err := c.Images(context.Background(), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -123,7 +123,7 @@ func (a *App) enrichCVEs(ctx context.Context, cves []string) map[string]CVEIntel
 			CVE:      c,
 			EPSS:     e,
 			KEV:      k,
-			Priority: priorityScore(0, e, k),
+			Priority: priorityScore(0, e, k, false),
 			Action:   actionLabel(e, k),
 		}
 	}
@@ -165,7 +165,13 @@ func (a *App) fetchEPSS(ctx context.Context, cves []string) map[string]float64 {
 // so that sorting by it gives exactly that order: severity (0..4) can never
 // outweigh any visible EPSS difference (EPSS is kept to 0.01%), and EPSS can
 // never outweigh KEV.
-func priorityScore(severityScore int, epss float64, kev bool) int {
+//
+// A finding that a control around the asset mitigates ranks below every
+// finding of its kind that nothing mitigates, whatever their EPSS, but never
+// crosses the KEV line: a mitigated actively exploited vulnerability still
+// outranks everything that isn't actively exploited. The score of a mitigated
+// finding that is not on the KEV list is below zero.
+func priorityScore(severityScore int, epss float64, kev, mitigated bool) int {
 	if epss < 0 {
 		epss = 0
 	}
@@ -181,6 +187,9 @@ func priorityScore(severityScore int, epss float64, kev bool) int {
 	s := int(math.Round(epss*10000))*10 + severityScore // 0..100009
 	if kev {
 		s += 1000000 // actively exploited outranks everything
+	}
+	if mitigated {
+		s -= 500000 // more than EPSS and severity can add, less than KEV does
 	}
 	return s
 }
