@@ -35,6 +35,14 @@
     ],
     "screenshots": [
       {
+        "name": "Findings Mitigated",
+        "path": "img/screenshots/workload-findings-mitigated.png"
+      },
+      {
+        "name": "Workloads",
+        "path": "img/screenshots/workloads-mitigated.png"
+      },
+      {
         "name": "Asset Detail",
         "path": "img/screenshots/asset-detail.png"
       },

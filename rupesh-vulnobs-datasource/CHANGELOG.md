@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.0
+
+### Features
+
+- The **Ingested assets** query has a new `kev_unmitigated` metric: the actively exploited
+  findings that no control around the asset mitigated at the last scan. Use it in alert
+  rules that should leave mitigated findings out.
+
 ## 0.5.2
 
 ### Security and reliability
