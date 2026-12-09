@@ -110,11 +110,6 @@ its findings that are exploited over the network as *mitigated* and ranks them l
 <sub>Recorded against a local kind cluster. Played at 2× speed, the waits at 6×.
 Full recording at normal speed (3 min 14 s): [docs/vulnobs-demo.mp4](docs/vulnobs-demo.mp4).</sub>
 
-**Scan:** upload a Trivy, Grype, CycloneDX or SPDX report. Every package is matched against
-live OSV, and findings are ranked by CISA KEV and EPSS, so actively exploited CVEs come first.
-
-![Scan results for a CycloneDX SBOM, with actively exploited Log4Shell CVEs ranked first](docs/screenshots/scan-cyclonedx.png)
-
 **Workloads:** with `showWorkloads` on, the Assets page lists what is running in the cluster
 before anything has been scanned:
 
@@ -156,7 +151,9 @@ to `/ingest`), most urgent first:
 
 ![Lookup of CVE-2021-44228](docs/screenshots/search-cve.png)
 
-**Scan** a CycloneDX SBOM of a container image (OS packages are skipped):
+**Scan:** upload a Trivy, Grype, CycloneDX or SPDX report. Every package is matched against
+live OSV, and findings are ranked by CISA KEV and EPSS, so actively exploited CVEs come first.
+Here, the CycloneDX SBOM of a container image (OS packages are skipped):
 
 ![Scan results for the CycloneDX SBOM of a container image, with 54 OS packages skipped](docs/screenshots/scan-cyclonedx-image.png)
 
@@ -189,58 +186,49 @@ datasource interface; the app backend remains responsible for scans and enrichme
 
 ```mermaid
 flowchart TB
-    user(["User&nbsp;/&nbsp;Browser"])
-
-    subgraph k8s["Kubernetes (deployed via Tanka)"]
-        direction TB
-        pods["Running workloads"]
-        scanner["Scan CronJob<br/>discover images → Trivy → push"]
-        scanner -->|"list pods"| pods
+    subgraph cluster["Kubernetes cluster"]
+        job["Scan job<br/>SBOM of every running image"]
+        workloads["Workloads<br/>and NetworkPolicies"]
+        job -->|"① lists"| workloads
     end
 
     subgraph grafana["Grafana"]
-        direction TB
-        dashes["Dashboards&nbsp;·&nbsp;Explore"]
-        alerting["Grafana Alerting"]
-
-        subgraph app["App plugin — rupesh-vulnobs-app"]
-            direction TB
-            appfe["Frontend pages<br/>Search · Scan · Assets"]
-            appbe["Go backend<br/>/search /scan /ingest /prune /assets /enrich<br/>match → enrich → prioritize"]
-            appfe -->|"getBackendSrv()"| appbe
+        subgraph plugin["Vulnobs app plugin"]
+            pages["Pages<br/>Search · Scan · Assets"]
+            app["App backend<br/>match → enrich → rank"]
+            ds["Data source"]
         end
-
-        subgraph ds["Nested datasource — rupeshkoushik07-vulnobs-datasource"]
-            direction TB
-            dsfe["Query &amp; Config editors"]
-            dsbe["Go backend<br/>QueryData · CheckHealth"]
-            dsfe --> dsbe
-        end
-
+        native["Dashboards · Explore<br/>Alerting"]
     end
 
-    subgraph storage["Authenticated storage service"]
-        storageapi["Storage API<br/>Bearer token · tenant isolation"]
-        postgres[("PostgreSQL")]
-        storageapi --> postgres
+    feeds[("Public feeds<br/>OSV · EPSS · CISA KEV")]
+
+    subgraph storage["Storage service"]
+        api["Storage API"]
+        db[("PostgreSQL")]
+        api --> db
     end
 
-    osv[("OSV<br/>vulnerabilities")]
-    epss[("EPSS<br/>exploit probability")]
-    kev[("CISA KEV<br/>actively exploited")]
+    job -->|"② sends SBOMs"| app
+    app -->|"③ looks up"| feeds
+    app -->|"④ saves ranked findings"| api
+    pages -->|"⑤ reads findings"| app
+    native -->|"⑥ queries"| ds
+    ds -->|"reads"| api
 
-    user --> appfe
-    user --> dashes
-    scanner -->|"POST /ingest, /prune"| appbe
-    appbe -->|"authenticated asset writes"| storageapi
-    dsbe -->|"authenticated asset queries"| storageapi
-    dashes -->|"/api/ds/query"| dsbe
-    alerting -->|"rule evaluation"| dsbe
-    appbe -->|"HTTPS"| osv
-    appbe -->|"HTTPS"| epss
-    appbe -->|"HTTPS"| kev
-    dsbe -->|"HTTPS"| osv
+    style cluster stroke:#58a6ff,stroke-width:2px
+    style grafana stroke:#f0883e,stroke-width:2px
+    style storage stroke:#3fb950,stroke-width:2px
 ```
+
+1. The scan job lists the images of every running pod, and the NetworkPolicies around them.
+2. It builds an SBOM of each image with Trivy and sends them to the app backend.
+3. The app backend matches every package against OSV and adds EPSS and CISA KEV.
+4. It ranks the findings and saves the latest result per image in the storage service.
+5. The app's pages read the findings from the app backend. Search and Scan go through the
+   same match, enrich and rank steps on demand.
+6. Dashboards, Explore and alert rules query the data source, which reads the same storage.
+   Its package and CVE queries go to OSV directly.
 
 ### Data flow
 
