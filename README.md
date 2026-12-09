@@ -121,18 +121,16 @@ before anything has been scanned:
 ![Assets page listing six deployments, each marked not scanned yet, with a Scan now button](docs/screenshots/workloads-not-scanned.png)
 
 **Scan now** (with `scanNow` on) starts the scan job from the page. About a minute later every
-workload has its findings, most urgent first:
-
-![Assets page after a scan, each deployment with severity counts and actively exploited findings](docs/screenshots/workloads-scanned.png)
+workload has its findings, most urgent first.
 
 **Ranked by what the environment allows:** put a NetworkPolicy around a workload that limits
 traffic to and from every pod running its image, and at the next scan its findings that are
 exploited over the network are marked *mitigated* and ranked lower, with the policy named.
 Nothing is hidden, and the list says how many of the actively exploited findings that covers:
 
-![Findings for the Log4Shell test application behind a default-deny NetworkPolicy: 121 of 124 marked mitigated, with a callout naming the policy payments/default-deny](docs/screenshots/workload-findings-mitigated.png)
+![Assets page after a scan, listing two deployments with their severity counts; payments-api shows 6 actively exploited findings, 6 mitigated](docs/screenshots/workloads-mitigated.png)
 
-![Assets page listing two deployments; payments-api shows 6 actively exploited findings, 6 mitigated](docs/screenshots/workloads-mitigated.png)
+![Findings for the Log4Shell test application behind a default-deny NetworkPolicy: 121 of 124 marked mitigated, with a callout naming the policy payments/default-deny](docs/screenshots/workload-findings-mitigated.png)
 
 <details>
 <summary>More screenshots</summary>
@@ -140,10 +138,6 @@ Nothing is hidden, and the list says how many of the actively exploited findings
 **A scan in progress**, started with Scan now:
 
 ![Assets page during a scan: under the two workloads, a Scanning now box lists the scan job's pod, its namespace and the step it is on](docs/screenshots/scan-now-running.png)
-
-**A workload's image**, with the findings from its CycloneDX SBOM:
-
-![Findings for the Log4Shell test application, six actively exploited](docs/screenshots/workload-findings.png)
 
 **Assets:** the latest scan of every image running in the cluster (and anything else pushed
 to `/ingest`), most urgent first:
