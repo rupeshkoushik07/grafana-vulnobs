@@ -28,7 +28,7 @@ Vulnerability observability for Grafana. Vulnobs finds the known vulnerabilities
 2. Open **Scan** and upload a report from your scanner to see its findings ranked.
 3. To keep findings and list them under **Assets**, open **Configuration** and fill in **Storage API URL** and **Storage API token**.
 4. Add a **Vulnobs** data source with the same URL and token. Use it in Explore, in dashboard panels and in alert rules; an alert on the **Actively exploited (CISA KEV)** count fires for every asset that has an exploited vulnerability.
-5. Send reports from a scanner or a CI job to the app's `/ingest` endpoint, or let the cluster scan job do it for every running image.
+5. Send reports from a scanner or a CI job to the app's `/ingest` endpoint, or let the cluster scan job do it for every running image. The caller must be a Grafana Editor or Admin, or send the scanner token set under **Configuration**.
 
 ## Documentation
 

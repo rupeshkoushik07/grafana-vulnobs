@@ -16,7 +16,7 @@ WORKDIR /src/rupesh-vulnobs-app
 RUN npm run build
 
 # --- Backend: Go plugin binaries for the target architecture ---
-FROM --platform=$BUILDPLATFORM golang:1.26.11-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab AS backend
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS backend
 ARG TARGETARCH
 ENV CGO_ENABLED=0 \
     GOFLAGS=-mod=readonly \
@@ -31,14 +31,13 @@ RUN case "$TARGETARCH" in \
 WORKDIR /src/rupesh-vulnobs-app
 COPY rupesh-vulnobs-app/go.mod rupesh-vulnobs-app/go.sum ./
 RUN go mod download
-WORKDIR /src/rupesh-vulnobs-datasource
-COPY rupesh-vulnobs-datasource/go.mod rupesh-vulnobs-datasource/go.sum ./
-RUN go mod download
 WORKDIR /src
 COPY rupesh-vulnobs-app/ rupesh-vulnobs-app/
-COPY rupesh-vulnobs-datasource/ rupesh-vulnobs-datasource/
 WORKDIR /src/rupesh-vulnobs-app
+# The app backend, then the nested data source backend (pkg/datasource) into
+# dist/datasource.
 RUN mage -v "$(cat /mage-target)"
+RUN mage -v datasourceFor linux "$TARGETARCH"
 # The scan CronJob helper and the scan agent are built from their own module,
 # outside the Grafana plugin source tree.
 WORKDIR /src/scanner
@@ -52,14 +51,11 @@ COPY storage-api/go.mod storage-api/go.sum ./
 RUN go mod download
 COPY storage-api/ ./
 RUN GOOS=linux GOARCH="$TARGETARCH" go build -trimpath -ldflags="-s -w" -o /out/vulnobs-storage ./cmd/vulnobs-storage
-WORKDIR /src/rupesh-vulnobs-datasource
-RUN mage -v "$(cat /mage-target)"
 
 # --- The plugin files exactly as they ship ---
 FROM scratch AS plugins
 COPY --from=frontend /src/rupesh-vulnobs-app/dist/ /rupeshkoushik07-vulnobs-app/
 COPY --from=backend /src/rupesh-vulnobs-app/dist/ /rupeshkoushik07-vulnobs-app/
-COPY --from=backend /src/rupesh-vulnobs-datasource/dist/gpx_vulnobs_* /rupeshkoushik07-vulnobs-app/datasource/
 
 # --- Everything this repo adds to the image (exported and scanned in CI) ---
 FROM scratch AS artifacts

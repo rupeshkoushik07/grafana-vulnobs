@@ -3,7 +3,17 @@ import { lastValueFrom } from 'rxjs';
 import { css } from '@emotion/css';
 import { AppPluginMeta, GrafanaTheme2, PluginConfigPageProps, PluginMeta } from '@grafana/data';
 import { DataSourcePicker, getBackendSrv } from '@grafana/runtime';
-import { Button, Field, FieldSet, Input, RadioButtonGroup, SecretInput, useStyles2 } from '@grafana/ui';
+import {
+  Alert,
+  Button,
+  Field,
+  FieldSet,
+  Input,
+  RadioButtonGroup,
+  SecretInput,
+  TextArea,
+  useStyles2,
+} from '@grafana/ui';
 import { testIds } from '../testIds';
 
 // How the app learns about the cluster. "in-cluster" (the default): through
@@ -17,6 +27,8 @@ type AppPluginSettings = {
   clusterMode?: string;
   prometheusDatasourceUid?: string;
   metricsSelector?: string;
+  kubernetesNamespace?: string;
+  kubernetesCaCert?: string;
 };
 
 type State = {
@@ -28,6 +40,11 @@ type State = {
   metricsSelector: string;
   scannerToken: string;
   isScannerTokenSet: boolean;
+  kubernetesNamespace: string;
+  kubernetesCaCert: string;
+  kubernetesToken: string;
+  isKubernetesTokenSet: boolean;
+  saveError: string;
 };
 
 const MIN_SCANNER_TOKEN = 32;
@@ -59,6 +76,11 @@ const AppConfig = ({ plugin }: AppConfigProps) => {
     metricsSelector: jsonData?.metricsSelector || '',
     scannerToken: '',
     isScannerTokenSet: Boolean(secureJsonFields?.scannerToken),
+    kubernetesNamespace: jsonData?.kubernetesNamespace || '',
+    kubernetesCaCert: jsonData?.kubernetesCaCert || '',
+    kubernetesToken: '',
+    isKubernetesTokenSet: Boolean(secureJsonFields?.kubernetesToken),
+    saveError: '',
   });
 
   const remote = state.clusterMode === 'remote';
@@ -76,6 +98,8 @@ const AppConfig = ({ plugin }: AppConfigProps) => {
 
   const onResetScannerToken = () => setState({ ...state, scannerToken: '', isScannerTokenSet: false });
 
+  const onResetKubernetesToken = () => setState({ ...state, kubernetesToken: '', isKubernetesTokenSet: false });
+
   const onChange = (event: ChangeEvent<HTMLInputElement>) => {
     setState({
       ...state,
@@ -83,13 +107,18 @@ const AppConfig = ({ plugin }: AppConfigProps) => {
     });
   };
 
-  const onSubmit = (event: React.FormEvent) => {
+  const onCaCertChange = (event: ChangeEvent<HTMLTextAreaElement>) => {
+    setState({ ...state, kubernetesCaCert: event.target.value.trim() });
+  };
+
+  const onSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (isSubmitDisabled) {
       return;
     }
 
-    updatePluginAndReload(plugin.meta.id, {
+    setState({ ...state, saveError: '' });
+    const saved = await updatePluginAndReload(plugin.meta.id, {
       enabled,
       pinned,
       jsonData: {
@@ -99,10 +128,18 @@ const AppConfig = ({ plugin }: AppConfigProps) => {
         clusterMode: state.clusterMode,
         prometheusDatasourceUid: state.prometheusDatasourceUid,
         metricsSelector: state.metricsSelector,
+        kubernetesNamespace: state.kubernetesNamespace,
+        kubernetesCaCert: state.kubernetesCaCert,
       },
       // Only the secrets typed in now; Grafana keeps the others.
       secureJsonData: secrets(state),
     });
+    if (!saved) {
+      setState((current) => ({
+        ...current,
+        saveError: 'The settings could not be saved. Check your permissions and try again.',
+      }));
+    }
   };
 
   return (
@@ -149,6 +186,61 @@ const AppConfig = ({ plugin }: AppConfigProps) => {
             onChange={(clusterMode) => setState({ ...state, clusterMode })}
           />
         </Field>
+        {!remote && (
+          <div data-testid={testIds.appConfig.inCluster}>
+            <p className={s.hint}>
+              Optional: only Scan now and the workloads list use these. They are the three values of the service account
+              token Secret that the Tanka deployment creates for Grafana (<code>namespace</code>, <code>ca.crt</code>,{' '}
+              <code>token</code>). That deployment sets them through provisioning, so you only fill them in here when
+              you deploy another way.
+            </p>
+            <Field
+              label="Kubernetes namespace"
+              description="The namespace of the scan CronJob, which is the one Vulnobs is deployed in."
+            >
+              <Input
+                width={60}
+                name="kubernetesNamespace"
+                id="config-kubernetes-namespace"
+                data-testid={testIds.appConfig.kubernetesNamespace}
+                value={state.kubernetesNamespace}
+                placeholder="vulnobs"
+                onChange={onChange}
+              />
+            </Field>
+            <Field
+              label="Kubernetes CA certificate"
+              description="The cluster's CA certificate in PEM format. The app trusts only this certificate when it calls the Kubernetes API."
+            >
+              <TextArea
+                cols={60}
+                rows={4}
+                name="kubernetesCaCert"
+                id="config-kubernetes-ca-cert"
+                data-testid={testIds.appConfig.kubernetesCaCert}
+                value={state.kubernetesCaCert}
+                placeholder="-----BEGIN CERTIFICATE-----"
+                onChange={onCaCertChange}
+              />
+            </Field>
+            <Field
+              label="Kubernetes service account token"
+              description="The token of Grafana's service account. It needs to read pods and workloads, and to create Jobs from the scan CronJob."
+            >
+              <SecretInput
+                width={60}
+                id="config-kubernetes-token"
+                data-testid={testIds.appConfig.kubernetesToken}
+                name="kubernetesToken"
+                value={state.kubernetesToken}
+                isConfigured={state.isKubernetesTokenSet}
+                placeholder="Service account token"
+                onChange={onChange}
+                onReset={onResetKubernetesToken}
+              />
+            </Field>
+          </div>
+        )}
         {remote && (
           <div data-testid={testIds.appConfig.remote}>
             <Field
@@ -202,6 +294,12 @@ const AppConfig = ({ plugin }: AppConfigProps) => {
         )}
       </FieldSet>
 
+      {state.saveError && (
+        <Alert title="Settings not saved" severity="error">
+          {state.saveError}
+        </Alert>
+      )}
+
       <div className={s.marginTop}>
         <Button type="submit" data-testid={testIds.appConfig.submit} disabled={isSubmitDisabled}>
           Save settings
@@ -217,6 +315,10 @@ const getStyles = (theme: GrafanaTheme2) => ({
   marginTop: css`
     margin-top: ${theme.spacing(3)};
   `,
+  hint: css`
+    color: ${theme.colors.text.secondary};
+    max-width: 640px;
+  `,
 });
 
 const secrets = (state: State): Record<string, string> | undefined => {
@@ -227,16 +329,26 @@ const secrets = (state: State): Record<string, string> | undefined => {
   if (!state.isScannerTokenSet && state.scannerToken) {
     out.scannerToken = state.scannerToken;
   }
+  if (!state.isKubernetesTokenSet && state.kubernetesToken) {
+    out.kubernetesToken = state.kubernetesToken;
+  }
   return Object.keys(out).length > 0 ? out : undefined;
 };
 
-const updatePluginAndReload = async (pluginId: string, data: Partial<PluginMeta<AppPluginSettings>>) => {
+// Saves the settings and reloads the page; returns false if saving failed.
+// The error is not logged: it carries the request, and so the secrets typed
+// into the form.
+const updatePluginAndReload = async (
+  pluginId: string,
+  data: Partial<PluginMeta<AppPluginSettings>>
+): Promise<boolean> => {
   try {
     await updatePlugin(pluginId, data);
-    window.location.reload();
-  } catch (e) {
-    console.error('Error while updating the plugin', e);
+  } catch {
+    return false;
   }
+  window.location.reload();
+  return true;
 };
 
 const updatePlugin = async (pluginId: string, data: Partial<PluginMeta>) => {

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/grafana/grafana-plugin-sdk-go/backend"
+	"github.com/grafana/grafana-plugin-sdk-go/backend/httpclient"
 )
 
 // The "Scan now" button on the Assets page starts one run of the cluster scan
@@ -60,8 +61,7 @@ func newClusterScanner(cfg appSettings, token string) (*clusterScanner, error) {
 	if token == "" {
 		return nil, errNoServiceAccount
 	}
-	pool := x509.NewCertPool()
-	if !pool.AppendCertsFromPEM([]byte(cfg.KubernetesCACert)) {
+	if !x509.NewCertPool().AppendCertsFromPEM([]byte(cfg.KubernetesCACert)) {
 		return nil, errors.New("the kubernetesCaCert setting holds no PEM certificates")
 	}
 
@@ -75,7 +75,9 @@ func newClusterScanner(cfg appSettings, token string) (*clusterScanner, error) {
 		apiServer = defaultKubeAPIServer
 	}
 	if u, err := url.Parse(apiServer); err != nil || u.Scheme != "https" || u.Host == "" {
-		return nil, fmt.Errorf("the Kubernetes API server address %q must be an https URL", apiServer)
+		// The address is left out: it can hold credentials, and this error is
+		// logged.
+		return nil, errors.New("the kubernetesApiServer setting must be an https URL")
 	}
 
 	cronJob := strings.TrimSpace(cfg.ScanCronJob)
@@ -83,18 +85,23 @@ func newClusterScanner(cfg appSettings, token string) (*clusterScanner, error) {
 		cronJob = defaultScanCronJob
 	}
 
+	// Only the cluster's own CA is trusted for the Kubernetes API.
+	timeouts := httpclient.DefaultTimeoutOptions
+	timeouts.Timeout = 15 * time.Second
+	client, err := newHTTPClient(httpclient.Options{
+		Timeouts: &timeouts,
+		TLS:      &httpclient.TLSOptions{CACertificate: cfg.KubernetesCACert, MinVersion: tls.VersionTLS12},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("http client for the Kubernetes API: %w", err)
+	}
+
 	return &clusterScanner{
 		apiServer: apiServer,
 		namespace: namespace,
 		cronJob:   cronJob,
 		token:     token,
-		http: &http.Client{
-			Timeout:   15 * time.Second,
-			Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}},
-			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		},
+		http:      client,
 	}, nil
 }
 

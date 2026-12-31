@@ -3,6 +3,8 @@ package plugin
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -10,13 +12,18 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/grafana/grafana-plugin-sdk-go/backend"
 )
 
 const (
 	epssAPI    = "https://api.first.org/data/v1/epss"
 	kevFeedURL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
 	kevTTL     = 6 * time.Hour
-	epssChunk  = 100
+	// kevMaxStale is how old a KEV copy may be and still be used when a
+	// refresh fails.
+	kevMaxStale = 24 * time.Hour
+	epssChunk   = 100
 )
 
 // CVEIntel is the exploit-context enrichment for a single CVE.
@@ -37,27 +44,45 @@ type kevCache struct {
 
 func newKevCache() *kevCache { return &kevCache{set: map[string]bool{}} }
 
-// contains reports whether a CVE is on the KEV list, refreshing the feed if stale.
-// A refresh failure is non-fatal: we keep serving whatever we last had.
-func (k *kevCache) ensure(ctx context.Context, client *http.Client) {
+// ensure refreshes the KEV list when it is older than kevTTL. If the refresh
+// fails, a copy fetched within kevMaxStale is still used, since the list
+// changes slowly; without one it returns an error, so no caller takes
+// "could not ask" for "not actively exploited".
+func (k *kevCache) ensure(ctx context.Context, client *http.Client, feedURL string) error {
 	k.mu.RLock()
-	fresh := time.Since(k.fetched) < kevTTL && len(k.set) > 0
+	age, have := time.Since(k.fetched), len(k.set) > 0
 	k.mu.RUnlock()
-	if fresh {
-		return
+	if have && age < kevTTL {
+		return nil
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, kevFeedURL, nil)
+	set, err := fetchKEV(ctx, client, feedURL)
 	if err != nil {
-		return
+		if have && age < kevMaxStale {
+			backend.Logger.Warn("Could not refresh the CISA KEV list, using the last copy", "age", age.Round(time.Minute).String(), "error", err)
+			return nil
+		}
+		return fmt.Errorf("CISA KEV list: %w", err)
+	}
+	k.mu.Lock()
+	k.set = set
+	k.fetched = time.Now()
+	k.mu.Unlock()
+	return nil
+}
+
+func fetchKEV(ctx context.Context, client *http.Client, feedURL string) (map[string]bool, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, feedURL, nil)
+	if err != nil {
+		return nil, err
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return
+		return nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return
+		return nil, fmt.Errorf("the feed returned %s", resp.Status)
 	}
 	var feed struct {
 		Vulnerabilities []struct {
@@ -65,16 +90,16 @@ func (k *kevCache) ensure(ctx context.Context, client *http.Client) {
 		} `json:"vulnerabilities"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&feed); err != nil {
-		return
+		return nil, fmt.Errorf("decode the feed: %w", err)
+	}
+	if len(feed.Vulnerabilities) == 0 {
+		return nil, errors.New("the feed lists no vulnerabilities")
 	}
 	set := make(map[string]bool, len(feed.Vulnerabilities))
 	for _, v := range feed.Vulnerabilities {
 		set[v.CveID] = true
 	}
-	k.mu.Lock()
-	k.set = set
-	k.fetched = time.Now()
-	k.mu.Unlock()
+	return set, nil
 }
 
 func (k *kevCache) has(cve string) bool {
@@ -83,8 +108,10 @@ func (k *kevCache) has(cve string) bool {
 	return k.set[cve]
 }
 
-// enrichCVEs returns exploit intel (EPSS + KEV + priority) for a set of CVE ids.
-func (a *App) enrichCVEs(ctx context.Context, cves []string) map[string]CVEIntel {
+// enrichCVEs returns exploit intel (EPSS + KEV + priority) for a set of CVE
+// ids. It fails if either feed can't be read: a CVE that could not be looked
+// up must not come back looking like one nobody exploits.
+func (a *App) enrichCVEs(ctx context.Context, cves []string) (map[string]CVEIntel, error) {
 	out := map[string]CVEIntel{}
 
 	// Dedupe, keeping only real CVE ids.
@@ -99,10 +126,12 @@ func (a *App) enrichCVEs(ctx context.Context, cves []string) map[string]CVEIntel
 		uniq = append(uniq, c)
 	}
 	if len(uniq) == 0 {
-		return out
+		return out, nil
 	}
 
-	a.kev.ensure(ctx, a.httpClient)
+	if err := a.kev.ensure(ctx, a.httpClient, a.kevURL); err != nil {
+		return nil, err
+	}
 
 	// EPSS scores, fetched in chunks to keep URLs sane.
 	epss := map[string]float64{}
@@ -111,7 +140,11 @@ func (a *App) enrichCVEs(ctx context.Context, cves []string) map[string]CVEIntel
 		if end > len(uniq) {
 			end = len(uniq)
 		}
-		for k, v := range a.fetchEPSS(ctx, uniq[i:end]) {
+		scores, err := a.fetchEPSS(ctx, uniq[i:end])
+		if err != nil {
+			return nil, fmt.Errorf("EPSS scores: %w", err)
+		}
+		for k, v := range scores {
 			epss[k] = v
 		}
 	}
@@ -127,24 +160,28 @@ func (a *App) enrichCVEs(ctx context.Context, cves []string) map[string]CVEIntel
 			Action:   actionLabel(e, k),
 		}
 	}
-	return out
+	return out, nil
 }
 
-func (a *App) fetchEPSS(ctx context.Context, cves []string) map[string]float64 {
-	out := map[string]float64{}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, epssAPI+"?cve="+strings.Join(cves, ","), nil)
+// fetchEPSS returns the EPSS score of each CVE that has one. A CVE without a
+// score is simply absent; a request that fails is an error.
+func (a *App) fetchEPSS(ctx context.Context, cves []string) (map[string]float64, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.epssURL+"?cve="+strings.Join(cves, ","), nil)
 	if err != nil {
-		return out
+		return nil, err
 	}
 	resp, err := a.httpClient.Do(req)
 	if err != nil {
-		return out
+		return nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return out
+		return nil, fmt.Errorf("the API returned %s", resp.Status)
 	}
-	raw, _ := io.ReadAll(resp.Body)
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
 	var body struct {
 		Data []struct {
 			CVE  string `json:"cve"`
@@ -152,12 +189,13 @@ func (a *App) fetchEPSS(ctx context.Context, cves []string) map[string]float64 {
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(raw, &body); err != nil {
-		return out
+		return nil, fmt.Errorf("decode the response: %w", err)
 	}
+	out := make(map[string]float64, len(body.Data))
 	for _, d := range body.Data {
 		out[d.CVE] = parseFloat(d.EPSS)
 	}
-	return out
+	return out, nil
 }
 
 // priorityScore ranks a finding in a strict order: on the CISA KEV list first,

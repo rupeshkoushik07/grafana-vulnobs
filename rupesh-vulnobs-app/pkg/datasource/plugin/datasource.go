@@ -3,14 +3,16 @@ package plugin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/grafana/grafana-plugin-sdk-go/backend"
+	"github.com/grafana/grafana-plugin-sdk-go/backend/httpclient"
 	"github.com/grafana/grafana-plugin-sdk-go/backend/instancemgmt"
-	"github.com/rupesh/vulnobs/pkg/models"
+	"github.com/rupesh/vulnobs/pkg/datasource/models"
 )
 
 // Make sure Datasource implements required interfaces. This is important to do
@@ -25,21 +27,33 @@ var (
 )
 
 // NewDatasource creates a new datasource instance.
-func NewDatasource(_ context.Context, s backend.DataSourceInstanceSettings) (instancemgmt.Instance, error) {
+func NewDatasource(ctx context.Context, s backend.DataSourceInstanceSettings) (instancemgmt.Instance, error) {
 	settings, err := models.LoadPluginSettings(s)
 	if err != nil {
 		return nil, err
+	}
+	// The SDK's httpclient gives the client Grafana's standard transport and
+	// middleware, and the data source's own HTTP settings.
+	opts, err := s.HTTPClientOptions(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("http client options: %w", err)
+	}
+	timeouts := httpclient.DefaultTimeoutOptions
+	timeouts.Timeout = 15 * time.Second
+	opts.Timeouts = &timeouts
+	client, err := httpclient.New(opts)
+	if err != nil {
+		return nil, fmt.Errorf("http client: %w", err)
+	}
+	// Redirects are not followed: OSV and the storage API answer directly.
+	client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
+		return http.ErrUseLastResponse
 	}
 	return &Datasource{
 		baseURL:      models.DefaultOsvBaseURL,
 		storageURL:   strings.TrimRight(settings.StorageURL, "/"),
 		storageToken: settings.Secrets.StorageToken,
-		httpClient: &http.Client{
-			Timeout: 15 * time.Second,
-			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		},
+		httpClient:   client,
 	}, nil
 }
 
@@ -148,19 +162,27 @@ func (d *Datasource) query(ctx context.Context, _ backend.PluginContext, query b
 // a datasource is working as expected.
 func (d *Datasource) CheckHealth(ctx context.Context, _ *backend.CheckHealthRequest) (*backend.CheckHealthResult, error) {
 	// A lightweight live query confirms we can reach and parse the OSV API.
+	// The reason for a failure is logged, not shown: a network error can name
+	// internal hosts and proxies.
 	if _, err := d.osvQueryPackage(ctx, "npm", "lodash", ""); err != nil {
+		backend.Logger.Error("Health check: OSV query failed", "error", err)
 		return &backend.CheckHealthResult{
 			Status:  backend.HealthStatusError,
-			Message: fmt.Sprintf("Could not reach OSV at %s: %v", d.baseURL, err),
+			Message: "Could not reach OSV. See the Grafana server log for details.",
 		}, nil
 	}
 
-	message := fmt.Sprintf("Connected to OSV at %s", d.baseURL)
+	message := "Connected to OSV"
 	if d.storageURL != "" || d.storageToken != "" {
 		if _, err := loadIngestedAssets(ctx, d.storageURL, d.storageToken, d.httpClient); err != nil {
+			backend.Logger.Error("Health check: reading ingested assets failed", "error", err)
+			reason := "See the Grafana server log for details."
+			if errors.Is(err, errAssetsNotConfigured) || errors.Is(err, errStorageURL) {
+				reason = "Check the storage API URL and token."
+			}
 			return &backend.CheckHealthResult{
 				Status:  backend.HealthStatusError,
-				Message: fmt.Sprintf("%s, but ingested assets can't be read: %v", message, err),
+				Message: message + ", but ingested assets can't be read. " + reason,
 			}, nil
 		}
 		message += "; connected to the authenticated storage API"

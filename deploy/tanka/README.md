@@ -394,7 +394,9 @@ image built from the pull request, so it runs with the policy off.
 - Grafana loads the Vulnobs plugins as **unsigned Grafana plugins**
   (`GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS`, set in the image). The cosign signature
   covers the whole image, plugins included; Grafana's own plugin signing is separate.
-- The deployment enables anonymous access with the Editor role, which is what lets the scan
+- The app takes pushes to `/ingest` and `/prune` only from an Editor, an Admin or a caller
+  with the scanner token. The deployment enables anonymous access with the Editor role,
+  which is what lets the scan
   job push without credentials. Anyone who can reach Grafana can therefore push or prune
   assets, and with `scanNow=true` start a cluster scan. Keep the Service internal, or put
   authentication in front of it, in a shared cluster.

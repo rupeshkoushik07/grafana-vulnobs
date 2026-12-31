@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -66,6 +67,35 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
 }
 
+// lookupFailedMessage is what a caller is told when OSV, EPSS or the CISA KEV
+// list can't be read. The details are logged, not returned.
+const lookupFailedMessage = "could not read the vulnerability feeds (OSV, EPSS, CISA KEV); try again later"
+
+// lookup matches packages against OSV, marks what the controls mitigate, and
+// adds exploit intel. It returns an error, and no rows, if any feed fails.
+func (a *App) lookup(ctx context.Context, pkgs []pkgRef, controls []Control) ([]ScanRow, error) {
+	rows, err := a.scanPackages(ctx, pkgs)
+	if err != nil {
+		return nil, err
+	}
+	mitigateRows(rows, controls)
+	if err := a.enrichRows(ctx, rows); err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
+// mayWrite reports whether the caller may change stored scan results: an
+// editor or admin, or anything that sends the app's scanner token (the scan
+// job). It writes the refusal itself.
+func (a *App) mayWrite(w http.ResponseWriter, req *http.Request) bool {
+	if mayStartScan(req.Context()) || a.hasScannerToken(req) {
+		return true
+	}
+	writeError(w, http.StatusForbidden, "only editors, admins and callers with the scanner token ("+scannerTokenHeader+" header) may change scan results")
+	return false
+}
+
 // handleScan ingests a Trivy or Grype JSON report, extracts its package
 // inventory, and matches every package against live OSV data. Because it
 // re-queries OSV rather than trusting the scan's embedded findings, the result
@@ -96,8 +126,12 @@ func (a *App) handleScan(w http.ResponseWriter, req *http.Request) {
 		truncated = true
 	}
 
-	rows := a.scanPackages(req.Context(), queried)
-	a.enrichRows(req.Context(), rows)
+	rows, err := a.lookup(req.Context(), queried, nil)
+	if err != nil {
+		backend.Logger.Error("Could not check an uploaded report against the vulnerability feeds", "error", err)
+		writeError(w, http.StatusBadGateway, lookupFailedMessage)
+		return
+	}
 
 	// Count distinct vulnerable packages.
 	vulnPkgs := map[string]bool{}
@@ -127,9 +161,16 @@ func (a *App) handleScan(w http.ResponseWriter, req *http.Request) {
 // default) so /prune can remove stale assets of one source only. namespaces
 // lists where the image runs. controls lists the protections around every pod
 // that runs it (see Control); findings they mitigate are ranked lower.
+//
+// Only editors, admins and the scan job (with the scanner token) may call it.
+// If a vulnerability feed can't be read, nothing is stored and the asset keeps
+// its previous result.
 func (a *App) handleIngest(w http.ResponseWriter, req *http.Request) {
 	if req.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "use POST with a scan/SBOM body")
+		return
+	}
+	if !a.mayWrite(w, req) {
 		return
 	}
 	q := req.URL.Query()
@@ -165,11 +206,14 @@ func (a *App) handleIngest(w http.ResponseWriter, req *http.Request) {
 		pkgs = pkgs[:maxPackages]
 	}
 
-	rows := a.scanPackages(req.Context(), pkgs)
-	mitigateRows(rows, controls)
-	a.enrichRows(req.Context(), rows)
 	if a.storeErr != nil {
 		writeError(w, http.StatusServiceUnavailable, "authenticated storage API is not configured")
+		return
+	}
+	rows, err := a.lookup(req.Context(), pkgs, controls)
+	if err != nil {
+		backend.Logger.Error("Could not check an ingested scan against the vulnerability feeds; the asset keeps its previous result", "asset", asset, "error", err)
+		writeError(w, http.StatusBadGateway, lookupFailedMessage+"; the asset keeps its previous result")
 		return
 	}
 	posture, err := a.store.put(req.Context(), asset, source, format, splitList(q.Get("namespaces")), controls, rows)
@@ -234,9 +278,14 @@ func (a *App) handleAsset(w http.ResponseWriter, req *http.Request) {
 // images the scan CronJob no longer finds running in the cluster.
 //
 //	POST /resources/prune   body: {"source": "cluster", "keep": ["python:3.12", ...]}
+//
+// Only editors, admins and the scan job (with the scanner token) may call it.
 func (a *App) handlePrune(w http.ResponseWriter, req *http.Request) {
 	if req.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "use POST with {\"source\": ..., \"keep\": [...]}")
+		return
+	}
+	if !a.mayWrite(w, req) {
 		return
 	}
 	var body struct {
@@ -280,7 +329,12 @@ func (a *App) handleEnrich(w http.ResponseWriter, req *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
-	intel := a.enrichCVEs(req.Context(), body.CVEs)
+	intel, err := a.enrichCVEs(req.Context(), body.CVEs)
+	if err != nil {
+		backend.Logger.Error("Could not read the exploit feeds", "error", err)
+		writeError(w, http.StatusBadGateway, lookupFailedMessage)
+		return
+	}
 	writeJSON(w, map[string]any{"intel": intel})
 }
 

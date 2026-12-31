@@ -37,9 +37,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: rupesh-vulnobs-app/go.mod
-          cache-dependency-path: |
-            rupesh-vulnobs-app/go.sum
-            rupesh-vulnobs-datasource/go.sum
+          cache-dependency-path: rupesh-vulnobs-app/go.sum
 
       - name: Install mage
         run: go install github.com/magefile/mage@v1.17.2
@@ -48,12 +46,11 @@ jobs:
         working-directory: rupesh-vulnobs-app
         run: mage -v buildAll
 
+      # The nested datasource backend is part of the app's Go module
+      # (pkg/datasource) and is built straight into dist/datasource.
       - name: Build nested datasource backend (all architectures)
-        working-directory: rupesh-vulnobs-datasource
-        run: mage -v buildAll
-
-      - name: Assemble bundled App
-        run: mkdir -p rupesh-vulnobs-app/dist/datasource && cp rupesh-vulnobs-datasource/dist/gpx_vulnobs_* rupesh-vulnobs-app/dist/datasource/
+        working-directory: rupesh-vulnobs-app
+        run: mage -v datasource
 
       # Signing covers the single distributable App package, including the
       # nested datasource frontend and backend.

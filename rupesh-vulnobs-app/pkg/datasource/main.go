@@ -5,7 +5,7 @@ import (
 
 	"github.com/grafana/grafana-plugin-sdk-go/backend/datasource"
 	"github.com/grafana/grafana-plugin-sdk-go/backend/log"
-	"github.com/rupesh/vulnobs/pkg/plugin"
+	"github.com/rupesh/vulnobs/pkg/datasource/plugin"
 )
 
 func main() {

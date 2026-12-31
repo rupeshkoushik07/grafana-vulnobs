@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/grafana/grafana-plugin-sdk-go/backend/httpclient"
 	"github.com/grafana/grafana-plugin-sdk-go/data"
 )
 
@@ -50,7 +51,10 @@ var assetMetrics = map[string]func(ingestedAsset) int{
 
 var allMetrics = []string{"critical", "high", "moderate", "low", "unknown", "kev", "kev_unmitigated", "total"}
 
-var errAssetsNotConfigured = errors.New("configure the authenticated storage API URL and token to query ingested assets")
+var (
+	errAssetsNotConfigured = errors.New("configure the authenticated storage API URL and token to query ingested assets")
+	errStorageURL          = errors.New("storage API URL must be an absolute HTTP or HTTPS URL without credentials, query, or fragment")
+)
 
 func loadIngestedAssets(ctx context.Context, baseURL, token string, client *http.Client) ([]ingestedAsset, error) {
 	if strings.TrimSpace(baseURL) == "" || len(strings.TrimSpace(token)) < 32 {
@@ -58,10 +62,12 @@ func loadIngestedAssets(ctx context.Context, baseURL, token string, client *http
 	}
 	parsed, err := url.Parse(strings.TrimSpace(baseURL))
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
-		return nil, errors.New("storage API URL must be an absolute HTTP or HTTPS URL without credentials, query, or fragment")
+		return nil, errStorageURL
 	}
 	if client == nil {
-		client = &http.Client{Timeout: 15 * time.Second}
+		if client, err = httpclient.New(); err != nil {
+			return nil, err
+		}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(parsed.String(), "/")+"/v1/assets", nil)
 	if err != nil {

@@ -44,7 +44,8 @@ function ScanPage() {
           headers: { 'Content-Type': 'application/json' },
         })
       );
-      setResult(resp.data);
+      // A report without vulnerabilities must still have a list of rows.
+      setResult({ ...resp.data, rows: resp.data.rows ?? [] });
     } catch (e: any) {
       setError(e?.data?.error ?? e?.statusText ?? 'Scan failed');
     } finally {
