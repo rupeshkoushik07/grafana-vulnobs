@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.3
+
+- Build the backend with Go 1.27.5.
+
 ## 0.6.2
 
 - The Go backend moved to `rupesh-vulnobs-app/pkg/datasource`, in the app's Go module.

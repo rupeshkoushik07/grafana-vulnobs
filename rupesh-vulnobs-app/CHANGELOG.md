@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.3
+
+### Fixes
+
+- Update `js-yaml`, `parse5`, `ws` and `papaparse` (build and test tools, and a dependency
+  of `@grafana/data`) to releases without known high severity vulnerabilities.
+- Build both backends with Go 1.27.5; 0.6.2 was built with Go 1.27.3.
+
 ## 0.6.2
 
 ### Security
