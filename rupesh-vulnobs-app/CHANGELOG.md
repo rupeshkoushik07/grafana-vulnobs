@@ -31,7 +31,8 @@
 - HTTP clients are created with the plugin SDK's `backend/httpclient` package.
 - The configuration page has fields for the Kubernetes namespace, CA certificate and
   service account token, which could only be set through provisioning before.
-- Update the Grafana plugin SDK for Go to 0.303.3, and build with Go 1.27.5.
+- Update the Grafana plugin SDK for Go to 0.303.3 and `golang.org/x/net` to 0.64.0, and
+  build with Go 1.27.5.
 
 ## 0.6.1
 
