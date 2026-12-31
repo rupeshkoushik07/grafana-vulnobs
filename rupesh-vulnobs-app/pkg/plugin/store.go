@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/grafana/grafana-plugin-sdk-go/backend/httpclient"
 )
 
 // AssetPosture is the latest vulnerability posture for one scanned asset.
@@ -54,7 +56,9 @@ func newAssetStore(baseURL, token string, client *http.Client) (*assetStore, err
 		return nil, errors.New("storage API token must contain at least 32 characters")
 	}
 	if client == nil {
-		client = &http.Client{Timeout: 30 * time.Second}
+		if client, err = httpclient.New(); err != nil {
+			return nil, err
+		}
 	}
 	return &assetStore{baseURL: strings.TrimRight(parsed.String(), "/"), token: token, client: client}, nil
 }
@@ -165,9 +169,16 @@ func (s *assetStore) list(ctx context.Context) ([]*AssetPosture, error) {
 	if err := s.request(ctx, http.MethodGet, "/v1/assets", nil, &result); err != nil {
 		return nil, err
 	}
+	// A null entry in the list is skipped, not dereferenced.
+	assets := result.Assets[:0]
 	for _, asset := range result.Assets {
+		if asset == nil {
+			continue
+		}
 		asset.Rows = nil
+		assets = append(assets, asset)
 	}
+	result.Assets = assets
 	sort.Slice(result.Assets, func(i, j int) bool {
 		a, b := result.Assets[i], result.Assets[j]
 		switch {

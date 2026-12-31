@@ -53,7 +53,10 @@ func TestScanPackagesUsesBatch(t *testing.T) {
 	for i := 0; i < 1500; i++ {
 		pkgs = append(pkgs, pkgRef{Ecosystem: "npm", Name: fmt.Sprintf("pkg-%d", i), Version: "1.0.0"})
 	}
-	rows := app.scanPackages(context.Background(), pkgs)
+	rows, err := app.scanPackages(context.Background(), pkgs)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	if batches != 2 {
 		t.Errorf("batch requests = %d, want 2 (1000 + 500)", batches)
@@ -87,7 +90,9 @@ func TestScanPackagesBatchFailureFallsBack(t *testing.T) {
 	for i := 0; i < 20; i++ {
 		pkgs = append(pkgs, pkgRef{Ecosystem: "npm", Name: fmt.Sprintf("pkg-%d", i), Version: "1.0.0"})
 	}
-	app.scanPackages(context.Background(), pkgs)
+	if _, err := app.scanPackages(context.Background(), pkgs); err != nil {
+		t.Fatal(err)
+	}
 	if queries != 20 {
 		t.Errorf("detail queries = %d, want all 20", queries)
 	}

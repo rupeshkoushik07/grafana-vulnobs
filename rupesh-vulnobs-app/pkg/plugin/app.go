@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/grafana/grafana-plugin-sdk-go/backend"
+	"github.com/grafana/grafana-plugin-sdk-go/backend/httpclient"
 	"github.com/grafana/grafana-plugin-sdk-go/backend/instancemgmt"
 	"github.com/grafana/grafana-plugin-sdk-go/backend/resource/httpadapter"
 )
@@ -28,7 +29,10 @@ var (
 // browse and search public vulnerability feeds (OSV).
 type App struct {
 	backend.CallResourceHandler
-	baseURL    string
+	baseURL string
+	// epssURL and kevURL are the exploit feeds (FIRST EPSS, CISA KEV).
+	epssURL    string
+	kevURL     string
 	httpClient *http.Client
 	store      *assetStore
 	storeErr   error
@@ -41,6 +45,10 @@ type App struct {
 	// the scan job skips".
 	excludeNamespaces []string
 
+	// scannerToken lets the scan job write (/ingest, /prune) without a
+	// Grafana editor's login, and in remote mode authenticates the scan agent.
+	scannerToken string
+
 	// Remote mode (clusterMode "remote"): Grafana runs anywhere and never
 	// talks to Kubernetes. Workloads come from kube-state-metrics through a
 	// Prometheus data source, and "Scan now" is a request the in-cluster scan
@@ -48,7 +56,6 @@ type App struct {
 	remote          bool
 	prometheusUID   string
 	metricsSelector string
-	scannerToken    string
 	scans           *scanQueue
 }
 
@@ -83,8 +90,22 @@ type appSettings struct {
 // the Kubernetes API.
 const clusterModeRemote = "remote"
 
+// newHTTPClient builds an HTTP client with the SDK's httpclient package, so it
+// gets Grafana's standard transport and middleware. Redirects are not
+// followed: every address the plugin calls is expected to answer directly.
+func newHTTPClient(opts httpclient.Options) (*http.Client, error) {
+	client, err := httpclient.New(opts)
+	if err != nil {
+		return nil, err
+	}
+	client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	return client, nil
+}
+
 // NewApp creates a new *App instance.
-func NewApp(_ context.Context, settings backend.AppInstanceSettings) (instancemgmt.Instance, error) {
+func NewApp(ctx context.Context, settings backend.AppInstanceSettings) (instancemgmt.Instance, error) {
 	var cfg appSettings
 	if len(settings.JSONData) > 0 {
 		if err := json.Unmarshal(settings.JSONData, &cfg); err != nil {
@@ -92,21 +113,30 @@ func NewApp(_ context.Context, settings backend.AppInstanceSettings) (instancemg
 		}
 	}
 
+	opts, err := settings.HTTPClientOptions(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("http client options: %w", err)
+	}
+	timeouts := httpclient.DefaultTimeoutOptions
+	timeouts.Timeout = 30 * time.Second
+	opts.Timeouts = &timeouts
+	client, err := newHTTPClient(opts)
+	if err != nil {
+		return nil, fmt.Errorf("http client: %w", err)
+	}
+
 	app := App{
-		baseURL: DefaultOsvBaseURL,
-		httpClient: &http.Client{
-			Timeout: 30 * time.Second,
-			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		},
-		kev: newKevCache(),
+		baseURL:      DefaultOsvBaseURL,
+		epssURL:      epssAPI,
+		kevURL:       kevFeedURL,
+		httpClient:   client,
+		kev:          newKevCache(),
+		scannerToken: strings.TrimSpace(settings.DecryptedSecureJSONData["scannerToken"]),
 	}
 	if strings.TrimSpace(cfg.ClusterMode) == clusterModeRemote {
 		app.remote = true
 		app.prometheusUID = strings.TrimSpace(cfg.PrometheusDatasourceUID)
 		app.metricsSelector = strings.TrimSpace(cfg.MetricsSelector)
-		app.scannerToken = strings.TrimSpace(settings.DecryptedSecureJSONData["scannerToken"])
 		app.scans = sharedScanQueue(app.scannerToken)
 	} else if cluster, err := newClusterScanner(cfg, settings.DecryptedSecureJSONData["kubernetesToken"]); err == nil {
 		app.cluster = cluster

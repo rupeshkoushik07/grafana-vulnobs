@@ -384,7 +384,8 @@ func grypeTarget(raw json.RawMessage) string {
 
 // vulnerablePackages returns the packages OSV knows at least one vulnerability
 // for, in their original order. If a batch can't be checked, its packages are
-// all kept, so a failed batch costs requests rather than findings.
+// all kept and queried one by one, so a failed batch costs requests rather
+// than findings; if those queries fail too, scanPackages reports it.
 func (a *App) vulnerablePackages(ctx context.Context, pkgs []pkgRef) []pkgRef {
 	if len(pkgs) <= scanConcurrency {
 		return pkgs // not worth an extra round trip
@@ -407,14 +408,20 @@ func (a *App) vulnerablePackages(ctx context.Context, pkgs []pkgRef) []pkgRef {
 }
 
 // scanPackages queries OSV for each package concurrently and returns all
-// matching vulnerabilities as ScanRows, sorted highest-severity first.
-func (a *App) scanPackages(ctx context.Context, pkgs []pkgRef) []ScanRow {
+// matching vulnerabilities as ScanRows, sorted highest-severity first. The
+// rows are never nil, so they encode as a JSON list even when empty.
+//
+// If any lookup fails it returns an error instead of the rows it did get: a
+// package that could not be checked is not a package without vulnerabilities.
+func (a *App) scanPackages(ctx context.Context, pkgs []pkgRef) ([]ScanRow, error) {
 	pkgs = a.vulnerablePackages(ctx, pkgs)
 
 	sem := make(chan struct{}, scanConcurrency)
 	var wg sync.WaitGroup
 	var mu sync.Mutex
-	var rows []ScanRow
+	rows := []ScanRow{}
+	var failed int
+	var firstErr error
 
 	for _, p := range pkgs {
 		wg.Add(1)
@@ -424,7 +431,16 @@ func (a *App) scanPackages(ctx context.Context, pkgs []pkgRef) []ScanRow {
 			defer func() { <-sem }()
 
 			vulns, err := a.osvQueryPackage(ctx, p.Ecosystem, p.Name, p.Version)
-			if err != nil || len(vulns) == 0 {
+			if err != nil {
+				mu.Lock()
+				failed++
+				if firstErr == nil {
+					firstErr = err
+				}
+				mu.Unlock()
+				return
+			}
+			if len(vulns) == 0 {
 				return
 			}
 			advisories := normalizeVulns(vulns, p.Name, p.Version)
@@ -450,6 +466,9 @@ func (a *App) scanPackages(ctx context.Context, pkgs []pkgRef) []ScanRow {
 		}(p)
 	}
 	wg.Wait()
+	if failed > 0 {
+		return nil, fmt.Errorf("OSV lookup failed for %d of %d packages: %w", failed, len(pkgs), firstErr)
+	}
 
 	sort.SliceStable(rows, func(i, j int) bool {
 		if rows[i].SeverityScore != rows[j].SeverityScore {
@@ -457,20 +476,25 @@ func (a *App) scanPackages(ctx context.Context, pkgs []pkgRef) []ScanRow {
 		}
 		return rows[i].Package < rows[j].Package
 	})
-	return rows
+	return rows, nil
 }
 
 // enrichRows adds EPSS + KEV exploit intel to each row, sets a priority (KEV, then
 // whether a control mitigates it, then EPSS, then severity), and
-// re-sorts the rows so the ones that actually matter float to the top.
-func (a *App) enrichRows(ctx context.Context, rows []ScanRow) {
+// re-sorts the rows so the ones that actually matter float to the top. If the
+// exploit feeds can't be read it returns an error and leaves the rows as they
+// were.
+func (a *App) enrichRows(ctx context.Context, rows []ScanRow) error {
 	cves := make([]string, 0, len(rows))
 	for _, r := range rows {
 		if r.CVE != "" {
 			cves = append(cves, r.CVE)
 		}
 	}
-	intel := a.enrichCVEs(ctx, cves)
+	intel, err := a.enrichCVEs(ctx, cves)
+	if err != nil {
+		return err
+	}
 	for i := range rows {
 		it := intel[rows[i].CVE]
 		rows[i].EPSS = it.EPSS
@@ -484,4 +508,5 @@ func (a *App) enrichRows(ctx context.Context, rows []ScanRow) {
 		}
 		return rows[i].Package < rows[j].Package
 	})
+	return nil
 }

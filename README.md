@@ -35,11 +35,7 @@ cd grafana-vulnobs/rupesh-vulnobs-app
 npm ci
 npm run build
 mage -v build:linux build:linuxARM64
-cd ../rupesh-vulnobs-datasource
-mage -v build:linux build:linuxARM64
-mkdir -p ../rupesh-vulnobs-app/dist/datasource
-cp dist/gpx_vulnobs_linux_amd64 dist/gpx_vulnobs_linux_arm64 ../rupesh-vulnobs-app/dist/datasource/
-cd ../rupesh-vulnobs-app
+mage -v datasource             # the nested data source backend, into dist/datasource
 export VULNOBS_TOKEN_SIGNING_KEY="$(openssl rand -hex 32)"
 export VULNOBS_STORAGE_TOKEN="$(python3 ../tools/create-storage-token.py --tenant-id local-dev)"
 docker compose up --build
@@ -175,13 +171,15 @@ native alerting on top.
 
 ## Architecture
 
-One installable app bundles the app experience and the native Grafana data source. The
-standalone data source project remains in the repository for the v0.4.0 fallback:
+One installable app bundles the app experience and the native Grafana data source. Both Go
+backends are in the app's folder and Go module: the app's in `pkg/plugin`, the data
+source's in `pkg/datasource`. `rupesh-vulnobs-datasource/` keeps the standalone data source
+frontend of v0.4.0 and the demo dashboard:
 
 | Plugin | Directory | Role |
 | --- | --- | --- |
 | **Vulnobs App** | [`rupesh-vulnobs-app/`](./rupesh-vulnobs-app) | Custom pages (**Search**, **Scan**, **Assets**), ingestion and CVE enrichment. Its package bundles the nested datasource frontend and backend. |
-| **Nested Vulnobs OSV datasource** | [`rupesh-vulnobs-app/src/datasource/`](./rupesh-vulnobs-app/src/datasource) | Native Grafana datasource for Explore, dashboards, and alert rules. Keeps its existing datasource ID so saved dashboards and alert rules continue to resolve. |
+| **Nested Vulnobs OSV datasource** | [`rupesh-vulnobs-app/src/datasource/`](./rupesh-vulnobs-app/src/datasource) (frontend), [`rupesh-vulnobs-app/pkg/datasource/`](./rupesh-vulnobs-app/pkg/datasource) (backend) | Native Grafana datasource for Explore, dashboards, and alert rules. Keeps its existing datasource ID so saved dashboards and alert rules continue to resolve. |
 
 The datasource remains a native backend **data source**, even though it is now distributed
 inside the app package. Grafana Alerting, Explore and dashboard queries continue to use that
@@ -263,6 +261,11 @@ flowchart TB
   prioritized posture per image in the authenticated storage API backed by PostgreSQL, so it
   survives Grafana restarts. `/prune` drops images that are no longer running. The **Assets**
   page shows the result. Anything else, such as a CI job, can push to `/ingest` too.
+  `/ingest` and `/prune` change stored results, so the app only takes them from a Grafana
+  Editor or Admin, or from a caller that sends the app's scanner token in the
+  `X-Vulnobs-Scanner-Token` header; a Viewer gets a 403. If OSV, EPSS or the CISA KEV list
+  can't be read during a push, the app answers with an error and stores nothing, so the
+  asset keeps its previous result instead of looking clean.
 - **Dashboards / Alerting (data source):** panels and alert rules issue queries to the data
   source backend (`QueryData`), which returns Grafana **data frames**. A package or CVE query
   calls OSV. An **Ingested assets** query reads scans from the shared storage API and returns one row
@@ -295,12 +298,9 @@ npm ci
 npm run dev                    # build + watch both frontends
 mage -v build:darwinARM64      # build the app backend
 
-# The nested datasource backend is built from its standalone Go module and
-# copied into app/dist/datasource for local packaging.
-cd ../rupesh-vulnobs-datasource
-mage -v build:darwinARM64
-cp dist/gpx_vulnobs_darwin_arm64 ../rupesh-vulnobs-app/dist/datasource/
-cd ../rupesh-vulnobs-app
+# The nested datasource backend is part of the same Go module
+# (pkg/datasource) and is built into dist/datasource.
+mage -v datasourceFor darwin arm64
 export VULNOBS_TOKEN_SIGNING_KEY="$(openssl rand -hex 32)"
 export VULNOBS_STORAGE_TOKEN="$(VULNOBS_TOKEN_SIGNING_KEY="$VULNOBS_TOKEN_SIGNING_KEY" python3 ../tools/create-storage-token.py --tenant-id local-dev)"
 docker compose up
@@ -395,9 +395,6 @@ flowchart LR
   agent has not picked up yet (click again), and several Grafana replicas don't share them.
 - One cluster per app instance. If the Prometheus holds several clusters, set the metrics
   selector (for example `cluster="prod"`) so only one is listed.
-- The scan job's pushes to `/ingest` and `/prune` carry the scanner token, but the app does
-  not require it there yet: those endpoints are protected by Grafana's own authentication,
-  as before.
 
 Set it up in **Administration → Plugins → Vulnobs → Configuration → Cluster access**, or
 with the Tanka options `grafanaURL` and `scanAgent`:

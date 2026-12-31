@@ -56,7 +56,6 @@ updates:
   - package-ecosystem: 'gomod'
     directories:
       - '/rupesh-vulnobs-app'
-      - '/rupesh-vulnobs-datasource'
     schedule:
       interval: 'weekly'
     cooldown:

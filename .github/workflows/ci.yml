@@ -53,12 +53,16 @@ jobs:
         run: npm run build
 
       # --- Backend (Go) ---
+      # Both backends are in the app's Go module: the app in pkg/plugin, the
+      # nested data source in pkg/datasource.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: matrix.plugin == 'rupesh-vulnobs-app'
         with:
           go-version-file: ${{ matrix.plugin }}/go.mod
           cache-dependency-path: ${{ matrix.plugin }}/go.sum
 
       - name: Vet & test (backend)
+        if: matrix.plugin == 'rupesh-vulnobs-app'
         run: |
           # Every Go package in the module, except any npm ships under node_modules.
           pkgs=$(go list ./... | grep -v /node_modules/)
@@ -66,7 +70,11 @@ jobs:
           go test $pkgs
 
       - name: Install mage
+        if: matrix.plugin == 'rupesh-vulnobs-app'
         run: go install github.com/magefile/mage@v1.17.2
 
       - name: Build backend
-        run: mage -v build:linux
+        if: matrix.plugin == 'rupesh-vulnobs-app'
+        run: |
+          mage -v build:linux
+          mage -v datasourceFor linux amd64

@@ -1,5 +1,5 @@
 import React from 'react';
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { PluginType } from '@grafana/data';
 import AppConfig, { AppConfigProps } from './AppConfig';
@@ -53,6 +53,54 @@ describe('Components/AppConfig', () => {
     expect(screen.queryByTestId(testIds.appConfig.remote)).not.toBeInTheDocument();
   });
 
+  test('saves the Kubernetes namespace, CA certificate and token', async () => {
+    fetchMock.mockReturnValue(of({ data: {} }));
+    const plugin = {
+      meta: {
+        ...props.plugin.meta,
+        jsonData: { storageUrl: 'http://storage:8080' },
+        secureJsonFields: { storageToken: true },
+      },
+    };
+
+    // @ts-ignore - see above
+    render(<AppConfig plugin={plugin} query={props.query} />);
+
+    const ca = '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----';
+    fireEvent.change(screen.getByTestId(testIds.appConfig.kubernetesNamespace), { target: { value: 'vulnobs' } });
+    fireEvent.change(screen.getByTestId(testIds.appConfig.kubernetesCaCert), { target: { value: ca } });
+    fireEvent.change(screen.getByTestId(testIds.appConfig.kubernetesToken), { target: { value: 'sa-token' } });
+    fireEvent.click(screen.getByTestId(testIds.appConfig.submit));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          jsonData: expect.objectContaining({ kubernetesNamespace: 'vulnobs', kubernetesCaCert: ca }),
+          secureJsonData: { kubernetesToken: 'sa-token' },
+        }),
+      })
+    );
+  });
+
+  test('a failed save shows a message and logs nothing, since the error carries the secrets', async () => {
+    const token = 'b'.repeat(40);
+    fetchMock.mockReturnValue(
+      throwError(() => ({ status: 403, config: { data: { secureJsonData: { storageToken: token } } } }))
+    );
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const plugin = { meta: { ...props.plugin.meta, jsonData: { storageUrl: 'http://storage:8080' } } };
+
+    // @ts-ignore - see above
+    render(<AppConfig plugin={plugin} query={props.query} />);
+    fireEvent.change(screen.getByTestId(testIds.appConfig.storageToken), { target: { value: token } });
+    fireEvent.click(screen.getByTestId(testIds.appConfig.submit));
+
+    expect(await screen.findByText(/could not be saved/i)).toBeInTheDocument();
+    expect(consoleError).not.toHaveBeenCalled();
+    consoleError.mockRestore();
+  });
+
   test('saves the remote mode settings and keeps the ones it does not show', async () => {
     fetchMock.mockReturnValue(of({ data: {} }));
     const plugin = {
@@ -89,6 +137,8 @@ describe('Components/AppConfig', () => {
             clusterMode: 'remote',
             prometheusDatasourceUid: 'prom-uid',
             metricsSelector: 'cluster="prod"',
+            kubernetesNamespace: '',
+            kubernetesCaCert: '',
           },
           // The storage token is already set, so only the new secret is sent.
           secureJsonData: { scannerToken: token },

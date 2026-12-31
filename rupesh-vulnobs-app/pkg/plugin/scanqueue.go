@@ -310,13 +310,22 @@ func (a *App) authorizeAgent(w http.ResponseWriter, req *http.Request) bool {
 		writeError(w, http.StatusServiceUnavailable, problem)
 		return false
 	}
-	// Hashed first, so the comparison takes the same time whatever was sent.
-	got, want := sha256.Sum256([]byte(req.Header.Get(scannerTokenHeader))), sha256.Sum256([]byte(a.scannerToken))
-	if subtle.ConstantTimeCompare(got[:], want[:]) != 1 {
+	if !a.hasScannerToken(req) {
 		writeError(w, http.StatusUnauthorized, "missing or wrong scanner token in the "+scannerTokenHeader+" header")
 		return false
 	}
 	return true
+}
+
+// hasScannerToken reports whether the request carries the app's scanner
+// token. A token that is unset or too short matches nothing.
+func (a *App) hasScannerToken(req *http.Request) bool {
+	if a.scannerTokenProblem() != "" {
+		return false
+	}
+	// Hashed first, so the comparison takes the same time whatever was sent.
+	got, want := sha256.Sum256([]byte(req.Header.Get(scannerTokenHeader))), sha256.Sum256([]byte(a.scannerToken))
+	return subtle.ConstantTimeCompare(got[:], want[:]) == 1
 }
 
 func (a *App) handleScanAgentPoll(w http.ResponseWriter, req *http.Request) {

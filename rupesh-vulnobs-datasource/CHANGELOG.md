@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- The Go backend moved to `rupesh-vulnobs-app/pkg/datasource`, in the app's Go module.
+- The health check reports a fixed message when OSV or the storage API can't be reached;
+  the network error goes to the Grafana server log.
+- The HTTP client is created with the plugin SDK's `backend/httpclient` package.
+
 ## 0.6.1
 
 ### Fixes

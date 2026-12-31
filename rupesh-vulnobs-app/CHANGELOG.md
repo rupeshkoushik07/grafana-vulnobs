@@ -1,5 +1,39 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- **`/ingest` and `/prune` check who is calling.** They change stored scan results, so
+  they now need a Grafana Editor or Admin, or the scanner token in the
+  `X-Vulnobs-Scanner-Token` header. A Viewer gets a 403. The scanner token is read in
+  both cluster modes.
+- The error for an invalid Kubernetes API address no longer includes the address, which
+  can hold credentials and was logged.
+- A failed save on the configuration page shows a message instead of logging the error,
+  which carried the request and so the tokens typed into the form.
+
+### Fixes
+
+- **A failed lookup no longer looks like a clean result.** If OSV, EPSS or the CISA KEV
+  list can't be read, `/ingest`, `/scan` and `/enrich` return an error. `/ingest` stores
+  nothing, so the asset keeps its previous result and its actively exploited count. A KEV
+  copy up to 24 hours old is still used when a refresh fails.
+- The Scan page no longer fails to load on a report without vulnerabilities: the backend
+  returns an empty list of rows instead of `null`, and the page accepts both.
+- A `null` entry in the storage API's asset list is skipped instead of crashing the list.
+
+### Changes
+
+- The data source's Go backend moved into the app's folder and Go module
+  (`pkg/datasource`), so the app's source tree covers everything in the package. Build it
+  with `mage datasource`.
+- HTTP clients are created with the plugin SDK's `backend/httpclient` package.
+- The configuration page has fields for the Kubernetes namespace, CA certificate and
+  service account token, which could only be set through provisioning before.
+- Update the Grafana plugin SDK for Go to 0.303.3 and `golang.org/x/net` to 0.64.0, and
+  build with Go 1.27.5.
+
 ## 0.6.1
 
 ### Fixes
