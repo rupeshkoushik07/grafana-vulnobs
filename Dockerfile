@@ -65,7 +65,7 @@ COPY --from=backend /out/vulnobs-agent /bin/vulnobs-agent
 COPY --from=backend /out/vulnobs-storage /bin/vulnobs-storage
 
 # --- Runtime ---
-FROM grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101
+FROM grafana/grafana:13.4.1@sha256:5733544633c2af3000acf7cb689848aaa9a87f8562d15e3f27b3f0f1341263a7
 # Plugins live outside /var/lib/grafana so a data volume mounted there can't
 # hide them. Preinstall is disabled so nothing is downloaded into the signed
 # image at startup.
