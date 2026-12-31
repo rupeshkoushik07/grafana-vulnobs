@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.2
 
 - The Go backend moved to `rupesh-vulnobs-app/pkg/datasource`, in the app's Go module.
 - The health check reports a fixed message when OSV or the storage API can't be reached;
